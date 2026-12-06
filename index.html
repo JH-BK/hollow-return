@@ -80,12 +80,14 @@ function dSeg(px, py, ax, ay, bx, by) {
 // > 0 open water, < 0 rock. The sea surface (y < 0) reflects like rock.
 function terrain(x, y) {
   if (y < 0) return y;
-  const dx = Math.abs(x - axis(y)), wn = 3.0 * N(x * 0.12, y * 0.12) + 1.2 * N(x * 0.31 + 40.5, y * 0.31 + 3.3), ch = TER === 'normal' || TER === 'abyss' ? 0 : chs(y);
+  const dx = Math.abs(x - axis(y)), wn = 3.0 * N(x * 0.12, y * 0.12) + 0.45 * N(x * 0.31 + 40.5, y * 0.31 + 3.3), ch = TER === 'normal' || TER === 'abyss' ? 0 : chs(y);
   let o = halfW(y) - dx + wn;
   const cv = N(x * 0.028 + 91.1, y * 0.028 + 12.7), cvT = TER === 'canyon' ? 0.22 + 0.15 * ch : TER === 'maze' ? 0.22 - 0.1 * ch : 0.22;
   if (cv > cvT) o += (cv - cvT) * 55;
-  const pl = N(x * 0.17 + 300.3, y * 0.17 + 70.9), plT = TER === 'maze' ? 0.38 - 0.1 * ch : 0.38;
-  if (pl > plT) o -= (pl - plT) * 28;
+  if (TER === 'maze' || TER === 'canyon') {
+    const pl = N(x * 0.17 + 300.3, y * 0.17 + 70.9), plT = TER === 'maze' ? 0.5 - 0.1 * ch : 0.5;
+    if (pl > plT) o -= (pl - plT) * 28;
+  }
   // a maze: worm tunnels along one contour of a slow noise, cut here and there by the rock above
   if (TER === 'maze' && ch > 0.01 && dx < 55) o = Math.max(o, 2.7 - Math.abs(N(x * 0.045 + 500.5, y * 0.045 + 77.7)) * 38 - (1 - ch) * 8);
   o = Math.max(o, 3.2 - dx);
@@ -677,7 +679,7 @@ function ping(free) {
   const n = C.rays, d = new Float32Array(n), hits = [];
   for (let i = 0; i < n; i++) { d[i] = cast(sub.x, sub.y, i / n * TAU, C.range); if (d[i] > 0) hits.push(d[i]); }
   const clut = [];
-  for (let c = 0; c < 70; c++) {
+  for (let c = 0; c < 30; c++) {
     const i = (Math.random() * n) | 0, r = 3 + Math.random() * (C.range - 3);
     if (d[i] < 0 || r < d[i] - 0.5) clut.push(i, r);
   }
@@ -685,7 +687,7 @@ function ping(free) {
   pings.push({ x: sub.x, y: sub.y, t0: S.t, d, n, clut, hitG: new Set(), id: S.pn });
   if (EV.cur && S.flow > 0.2) {   // what drifts in the running water shows which way it runs
     const cu = EV.cur;
-    for (let q = 0; q < 30; q++) {
+    for (let q = 0; q < 14; q++) {
       const a = Math.random() * TAU, r = 3 + Math.random() * 22, x = sub.x + Math.cos(a) * r, y = sub.y + Math.sin(a) * r;
       if (y < cu.y0 - 4 || y > cu.y1 + 4 || d[(Math.round(a / TAU * n) % n + n) % n] > 0 && d[(Math.round(a / TAU * n) % n + n) % n] < r) continue;
       becho.push({ x, y, t: S.t + r / C.ps, vx: cu.fx * 0.8, vy: cu.fy * 0.8, k: 'u' });
@@ -772,7 +774,7 @@ function update(dt) {
       c.seg.forEach((s, j) => {
         const r = gR(j), a = reach(s.x, s.y, r);
         if (a === null) return;
-        const fr = j < 3, nq = fr ? 3 : 1;
+        const fr = j < 3, nq = fr ? 2 : 0;
         for (let q = -nq; q <= nq; q++) { const aa = a + Math.PI + q * 0.3; becho.push({ x: s.x + Math.cos(aa) * r, y: s.y + Math.sin(aa) * r, t: S.t, k: 'g', pid: p.id, bd: !fr }); }
         any = true;
       });
@@ -781,7 +783,7 @@ function update(dt) {
     for (const c of nearC) if (c.kind === 'vent') {
       const tx = c.x + 3.2 * c.sn, ty = c.y - 3.2 * c.cs;
       if (reach(tx, ty, 0.5) === null) continue;
-      for (let q = 0; q < 18; q++) { const h = Math.random() * 7; becho.push({ x: tx + (Math.random() - 0.5) * (0.6 + h * 0.35), y: ty - h, t: S.t, vx: (Math.random() - 0.5) * 0.3, vy: -0.5 - Math.random() * 0.6, k: 'u' }); }
+      for (let q = 0; q < 7; q++) { const h = Math.random() * 6; becho.push({ x: tx + (Math.random() - 0.5) * (0.6 + h * 0.35), y: ty - h, t: S.t, vx: (Math.random() - 0.5) * 0.3, vy: -0.5 - Math.random() * 0.6, k: 'u' }); }
     }
   }
   const lead = Math.min(SW, SH) / S.ppm * 0.1;
@@ -811,7 +813,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b11';
+const BUILD = 'b12';
 const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -849,7 +851,7 @@ function draw() {
       const j = (i + 1) % p.n, d2 = p.d[j];
       if (d2 < 0 || age0 - d2 / C.ps < 0) continue;
       const a2 = j / p.n * TAU, vx = p.x + Math.cos(a2) * d2, vy = p.y + Math.sin(a2) * d2;
-      if (Math.hypot(vx - wx, vy - wy) < 1.7) { lines[l].moveTo(x, y); lines[l].lineTo(X(vx), Y(vy)); }
+      if (Math.hypot(vx - wx, vy - wy) < 2.3) { lines[l].moveTo(x, y); lines[l].lineTo(X(vx), Y(vy)); }
     }
     g.lineWidth = lw;
     for (let l = 0; l < LV; l++) {
@@ -912,8 +914,8 @@ function marks(X, Y, k, ppm) {
     const cx = c.seg ? c.seg[3].x : c.x, cy = c.seg ? c.seg[3].y : c.y, x = X(cx), y = Y(cy);
     if (x < -80 || y < -80 || x > SW + 80 || y > SH + 80) continue;
     const since = S.t - c.seen, lab = S.t - c.lab;
-    if (c.id && !c.seg && since > 3 && lab > 5) { g.fillStyle = `rgba(${INK},0.22)`; g.fillRect(x - 1.5 * k, y - 1.5 * k, 3 * k, 3 * k); continue; }
-    let a = Math.max(since < 3 ? 1 - since / 3 : 0, lab < 5 ? 1 - lab / 5 : 0);
+    if (c.id && lab > 3.5) { if (!c.seg) { g.fillStyle = `rgba(${INK},0.22)`; g.fillRect(x - 1.5 * k, y - 1.5 * k, 3 * k, 3 * k); } continue; }
+    let a = c.id ? 1 - lab / 3.5 : since < 2 ? 1 - since / 2 : 0;
     if (a <= 0) continue;
     if (c.kind === 'ghost' && !c.solid) a *= Math.random() < 0.3 ? 0.2 : 1;
     const s = (c.r * (c.seg ? 1 : 0.85) + 1.2) * ppm, e = Math.min(10 * k, s * 0.35);
