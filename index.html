@@ -865,7 +865,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b13';
+const BUILD = 'b14';
 const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -954,8 +954,8 @@ function draw() {
   if (!lost) box(X, Y, k, ppm);
   if (S.stage === 'play') { listenRing(k); craft(k); bearing(W, H, k); }
   if (S.stage !== 'end' && !lost) { tape(W, H, k, ppm, Y, oy); counter(k); }
-  if (S.stage === 'play' && S.t - S.hintT < 7) hint(W, H, k, true);
-  else if (S.stage === 'play' && !(S.pinged && S.moved && S.heard) && S.t - S.tp < 25) hint(W, H, k);
+  if (S.stage === 'play' && S.t - S.hintT < 7 && S.carry) hint(W, H, k, true);   // how to drop it: gone once it is dropped
+  else if (S.stage === 'play' && !S.got && !(S.pinged && S.moved && S.heard) && S.t - S.tp < 25) hint(W, H, k);
   if (S.stage === 'dead') dead(W, H, k);
   if (S.stage === 'end') ending(W, H, k);
 }
@@ -1103,10 +1103,12 @@ function condDraw(cl, cx, y, k, a) {
 function again(cx, H, k) {
   if ((S.t * 1.6) % 1 > 0.6) return;
   g.fillStyle = `rgba(${INK},0.7)`; g.font = `${Math.round(14 * k)}px ${KOR}`; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillText('탭하여 다시', cx, H - 70 * k);
+  g.fillText(tapWord() + ' 다시', cx, H - 70 * k);
 }
 // result screens: the words in a block, and a panel for the path; side by side on a wide screen, stacked on a tall one
 const wide = (W, H) => W > H * 1.1;
+// a touch screen is tapped; with a mouse it is clicked
+const tapWord = () => matchMedia('(pointer: coarse)').matches ? '탭하여' : '클릭하여';
 const resTop = (H, k) => Math.max(64 * k, H * 0.08) + 20 * k;
 function resBox(W, H, k, hb) {
   if (wide(W, H)) return { cx: W * 0.4, T: H / 2 - hb / 2 + 20 * k, P: { x: W * 0.66, y: H * 0.12, w: W * 0.22, h: H * 0.74 } };
@@ -1231,9 +1233,9 @@ function standby(W, H, k) {
   g.fillText(BUILD, W - 40 * k, H - 30 * k);
   if ((S.t * 1.2) % 1 > 0.62) return;
   g.fillStyle = `rgba(${INK},0.75)`; g.font = `${Math.round(16 * k)}px ${KOR}`; g.textAlign = 'left'; g.textBaseline = 'middle';
-  const tw = g.measureText('탭하여 전원').width, x = W / 2 - tw / 2 + 9 * k, y = H / 2;
+  const txt = tapWord() + ' 전원', tw = g.measureText(txt).width, x = W / 2 - tw / 2 + 9 * k, y = H / 2;
   g.beginPath(); g.moveTo(x - 18 * k, y - 6 * k); g.lineTo(x - 8 * k, y); g.lineTo(x - 18 * k, y + 6 * k); g.closePath(); g.fill();
-  g.fillText('탭하여 전원', x, y);
+  g.fillText(txt, x, y);
 }
 function debugField(X, Y, W, H, ppm) {
   const st = 1.2, x0 = (0 - (X(0) - 0)) / ppm, y0 = (0 - Y(0)) / ppm;
@@ -1509,6 +1511,7 @@ const sfx = (() => {
       s.connect(hp); env(hp, t, 0.01, 0.5, 1.6, [M]); s.start(t); s.stop(t + 1.8);
     },
     state() { return A ? A.state : 'off'; },
+    hush(on) { if (A) { try { on ? A.suspend() : A.resume(); } catch (e) {} } },
     update(intf, phase, dread, lis, hum, flow) {
       if (!A) return; const t = A.currentTime;
       lis = lis || 0;
@@ -1563,6 +1566,8 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
 addEventListener('blur', () => { keys.clear(); ptrs.clear(); });
+// another tab or app in front: the game stops drawing, so the sound stops too
+document.addEventListener('visibilitychange', () => { sfx.hush(document.hidden); if (document.hidden) { keys.clear(); ptrs.clear(); } });
 
 /* ---------- boot ---------- */
 function start(d) {
