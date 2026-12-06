@@ -63,17 +63,21 @@ const halfW = y => (6 + 7 * (0.5 + 0.5 * N(y * 0.019, 51.7))) * (1 - Math.min(0.
 // > 0 open water, < 0 rock. The sea surface (y < 0) reflects like rock.
 function terrain(x, y) {
   if (y < 0) return y;
-  const dx = Math.abs(x - axis(y));
-  let o = halfW(y) - dx + 3.0 * N(x * 0.12, y * 0.12) + 1.2 * N(x * 0.31 + 40.5, y * 0.31 + 3.3);
+  const dx = Math.abs(x - axis(y)), wn = 3.0 * N(x * 0.12, y * 0.12) + 1.2 * N(x * 0.31 + 40.5, y * 0.31 + 3.3);
+  let o = halfW(y) - dx + wn;
   const cv = N(x * 0.028 + 91.1, y * 0.028 + 12.7);
   if (cv > 0.22) o += (cv - 0.22) * 55;
   const pl = N(x * 0.17 + 300.3, y * 0.17 + 70.9);
   if (pl > 0.38) o -= (pl - 0.38) * 28;
   o = Math.max(o, 3.2 - dx);
-  // the trench ends in a hall with a flat floor, where the signal comes from
-  o = Math.max(o, 13 - Math.hypot(x - axis(SRC_Y), (y - SRC_Y + 5) * 1.25));
-  return Math.min(o, SRC_Y + 2.4 - y);
+  if (y < SRC_Y - 40) return o;
+  // the trench opens into a cave at the bottom: the same rough rock at its edge, a soft uneven floor of silt
+  const hall = 12.5 - Math.hypot((x - axis(SRC_Y)) * 0.9, (y - SRC_Y + 6) * 1.35) + wn * 1.4;
+  return smin(smax(o, hall, 5), floorY(x) - y, 3.5);
 }
+const floorY = x => SRC_Y + 2.4 + 1.6 * N(x * 0.11 + 211.7, 31.3) + 0.6 * N(x * 0.37 + 17.1, 77.7);
+function smax(a, b, k) { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.max(a, b) + h * h * k * 0.25; }
+function smin(a, b, k) { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; }
 // things down there are solid as well, once they are near enough to matter
 function open(x, y) {
   let o = terrain(x, y);
@@ -159,7 +163,7 @@ function placeThing(kind, y0) {
       if (!set) continue;
     }
     const c = mkThing(kind, x, y, rot);
-    let ok = terrain(x, y) > K.clr && Math.abs(x - axis(y)) > 3.6;
+    let ok = terrain(x, y) > K.clr && Math.abs(x - axis(y)) > 3.6 && y < SRC_Y - 24;   // the cave below holds only the one wreck
     for (let a = 0; ok && a < 8; a++) {   // nothing of it may sit across the guaranteed corridor
       const px = x + Math.cos(a / 8 * TAU) * K.r, py = y + Math.sin(a / 8 * TAU) * K.r;
       if (Math.abs(px - axis(py)) < 3.4 && sdThing(c, px, py) < 0.5) ok = false;
@@ -316,7 +320,8 @@ function reset(sd, at) {
   pings = []; becho = []; touches = []; beasts = []; pend = []; mimics = [];
   things = []; nearC = []; giants = []; nextC = 30; giantAt = 60 + Math.random() * 30; ids = 0; crng = rng(seed + 7); log = []; B = null;
   const sd2 = crng() < 0.5 ? -1 : 1;
-  SRCW = mkThing('wreck', axis(SRC_Y) + sd2 * 4.5, SRC_Y, sd2 * 0.12); SRCW.src = true; things.push(SRCW);
+  const wx = axis(SRC_Y) + sd2 * 4.5, slope = (floorY(wx + 2.5) - floorY(wx - 2.5)) / 5;
+  SRCW = mkThing('wreck', wx, floorY(wx) - 1.9, Math.atan(slope) + sd2 * 0.1); SRCW.src = true; things.push(SRCW);
   S.dread = 0; S.phase = 0; S.sigT = S.t + 3; S.mark = null; S.glitch = 0; S.oddT = 0;
   S.got = S.carry = false; S.gy = 0; S.calm = 0; S.hold = 0; S.dh = 0; S.bT = 0; S.pulse = null; S.hintT = -99; S.end = null; S.onCraft = false;
   S.cd = 0; S.queued = false; S.maxD = sub.y; S.intf = 0;
@@ -561,7 +566,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b5';
+const BUILD = 'b6';
 const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
