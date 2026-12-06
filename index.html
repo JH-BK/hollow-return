@@ -275,16 +275,17 @@ function ghostBlob() {
 // the box in the wreck below: taken by staying close, carried up, dropped by holding the craft
 function take() {
   S.path.push([sub.x, sub.y]); S.gi = S.path.length - 1;
-  S.got = S.carry = true; S.gy = sub.y; S.bT = S.t + 3.5; S.sigT = 1e9; S.hintT = S.t; S.hold = 0; S.calm = S.t + 8;
+  S.got = S.carry = true; S.gy = sub.y; S.bT = S.t + 3.5; S.sigT = 1e9; S.hintT = S.t; S.hold = 0; S.calm = S.t + 8; S.grace = S.t + 4;
   sfx.thud(0.7); sfx.chime();
   if (EV.rock) rockfall();
   if (EV.sos) EV.sos.done = true;
-  for (const b of beasts) {   // it wakes, and you hear where it is
+  for (const b of beasts) {   // it wakes, and you hear where it is (one asleep in its cave sleeps on)
+    if (b.dorm) continue;
     const h = b.seg[0];
     b.dorm = false; b.watch = false; b.mode = 'drift'; b.tx = sub.x; b.ty = sub.y; callAt(h.x, h.y, 0.6);
     S.mark = { a: Math.atan2(h.y - sub.y, h.x - sub.x), t: S.t + 0.6 };
   }
-  for (let i = beasts.length; i < BT.n; i++) { const b = newBeast(0, 0); if (place(b, 70, 90, true, -1)) { b.mode = 'drift'; b.tx = sub.x; b.ty = sub.y; if (BT.freeze) b.wake = S.t + 2; beasts.push(b); } }
+  for (let i = beasts.filter(b => !b.dorm).length; i < BT.n; i++) { const b = newBeast(0, 0); if (place(b, 70, 90, true, -1)) { b.mode = 'drift'; b.tx = sub.x; b.ty = sub.y; if (BT.freeze) b.wake = S.t + 2; beasts.push(b); } }
 }
 function drop() {
   S.path.push([sub.x, sub.y]);
@@ -356,7 +357,7 @@ function phaseStep() {
     const r = Math.random();
     if (r < 0.45) spawnGhost(); else if (r < 0.75) tear(0.8); else farCall(120 + Math.random() * 25, 0);
   }
-  if (S.phase === 2 && BT.n === 1 && beasts.length === 1 && sub.y < S.gy - 200) {   // a second one, coming up from below
+  if (S.phase === 2 && BT.n === 1 && beasts.filter(b => !b.dorm).length === 1 && sub.y < S.gy - 200) {   // a second one, coming up from below
     const b = newBeast(0, 0); if (place(b, 95, 120, true)) { b.mode = 'drift'; b.tx = sub.x; b.ty = sub.y; beasts.push(b); }
   }
   // it answers a ping with the same ping, from where it is
@@ -412,7 +413,7 @@ function setupEvents() {
     if (terrain(xx, yy) > 2.2) { x = xx; E.y = yy; break; }
   }
   E.x = x; E.t = S.t + 2;
-  if (E.trap) { const b = newBeast(x, E.y); b.dorm = true; beasts.push(b); E.b = b; }
+  if (E.trap) { const b = newBeast(x, E.y); b.dorm = true; b.trap = true; b.hx = x; b.hy = E.y; beasts.push(b); E.b = b; }
   else things.push(mkThing('sos', x, E.y, 0));
 }
 function wakeTrap(b) {
@@ -433,7 +434,7 @@ function sosStep() {
   const E = EV.sos;
   if (!E || E.done) return;
   const d = Math.hypot(E.x - sub.x, E.y - sub.y);
-  if (E.trap && E.b && E.b.dorm && d < 14 && los(E.x, E.y, sub.x, sub.y)) { wakeTrap(E.b); return; }
+  if (E.trap && E.b && E.b.dorm && d < 9 && los(E.x, E.y, sub.x, sub.y)) { wakeTrap(E.b); return; }
   if (S.t < E.t) return;
   E.t = S.t + 7 + Math.random() * 2;
   if (d < 140) { sfx.sos(d); earAdd(E.x, E.y, 1.1, 170, 1); S.mark = { a: Math.atan2(E.y - sub.y, E.x - sub.x), t: S.t }; S.met.add('sos'); }
@@ -515,7 +516,7 @@ function reset(sd, at, force) {
   S.path = [[sub.x, sub.y]]; S.gi = -1;
   S.lis = 0; S.still = 0; S.hum = null; ear.fill(0); for (const r of hist) r.fill(0); earQ = []; pulses = [];
   S.dread = 0; S.phase = 0; S.sigT = S.t + 3; S.mark = null; S.glitch = 0; S.oddT = 0; S.pn = 0;
-  S.got = S.carry = false; S.gy = 0; S.calm = 0; S.hold = 0; S.dh = 0; S.bT = 0; S.pulse = null; S.hintT = -99; S.end = null; S.onCraft = false;
+  S.got = S.carry = false; S.gy = 0; S.calm = 0; S.grace = 0; S.hold = 0; S.dh = 0; S.bT = 0; S.pulse = null; S.hintT = -99; S.end = null; S.onCraft = false;
   S.cd = 0; S.queued = false; S.maxD = sub.y; S.intf = 0;
   if (at && at.b) for (const [x, y] of at.b) beasts.push(newBeast(x, y));
 }
@@ -525,13 +526,57 @@ function reset(sd, at, force) {
 // pair: two smaller ones. still: does not move at all, except for a few seconds after a sound, and then fast
 const BTS = {
   normal: { hunt: C.hunt, chase: C.chase, drift: C.drift, sense: C.sense, senseStill: C.senseStill, hearPing: C.hearPing, hearBump: C.hearBump, hearEngine: C.hearEngine, loudV: C.loudV, n: 1, segN: C.segN, scale: 1 },
-  fast: { hunt: 6.2, chase: 4.4, drift: 2.8, sense: 5, senseStill: 3.2, hearPing: 170, hearBump: 0, hearEngine: 0, loudV: 99, n: 1, segN: 11, scale: 1.1 },
+  fast: { hunt: 6.2, chase: 4.4, drift: 2.8, sense: 5, senseStill: 3.2, hearPing: 170, hearBump: 0, hearEngine: 0, loudV: 99, n: 1, segN: 11, scale: 1.1, thick: 0.55 },
   keen: { hunt: 3.8, chase: 3.3, drift: 1.7, sense: 7, senseStill: 4.2, hearPing: 210, hearBump: 50, hearEngine: 28, loudV: 1.5, n: 1, segN: 13, scale: 1.2 },
   pair: { hunt: 4.5, chase: 3.6, drift: 2.0, sense: 5.5, senseStill: 3.2, hearPing: 140, hearBump: 26, hearEngine: 11, loudV: 2.6, n: 2, segN: 8, scale: 0.75 },
-  still: { hunt: 6.8, chase: 4.8, drift: 3.0, sense: 6, senseStill: 0, hearPing: 160, hearBump: 34, hearEngine: 0, loudV: 99, n: 1, segN: 11, scale: 1, freeze: true },
+  still: { hunt: 6.8, chase: 4.8, drift: 3.0, sense: 6, senseStill: 0, hearPing: 160, hearBump: 34, hearEngine: 0, loudV: 99, n: 1, segN: 9, scale: 1, thick: 1.3, freeze: true },
 };
 let BTK = 'normal', BT = BTS.normal;
-const segR = j => (1.5 * (1 - j / BT.segN) + 0.35) * BT.scale;
+const segR = j => (1.5 * (1 - j / BT.segN) + 0.35) * BT.scale * (BT.thick || 1);
+// what sets one temper apart on the scope: the points its head and length throw back besides the body.
+// normal: the plain tapering length. fast: thin, a blade of a head. keen: long feelers out ahead.
+// pair: legs down both sides, working. still: short and broad, a wide open jaw, and a lure hung out in front
+function parts(b) {
+  const out = [], sc = BT.scale, sg = b.seg;
+  const dir = j => {   // which way segment j faces: toward the one ahead of it (the head: away from the second)
+    const a = sg[Math.max(0, j - 1)], c = sg[Math.max(1, j)];
+    let ux = a.x - c.x, uy = a.y - c.y, l = Math.hypot(ux, uy);
+    if (l < 0.05) { ux = b.vx; uy = b.vy; l = Math.hypot(ux, uy); }
+    if (l < 0.05) { ux = 0; uy = 1; l = 1; }
+    return [ux / l, uy / l];
+  };
+  const put = (s, d, u, v) => out.push([s.x + (d[0] * u - d[1] * v) * sc, s.y + (d[1] * u + d[0] * v) * sc]);
+  const h = sg[0], d0 = dir(0);
+  if (BTK === 'fast') {
+    for (const sd of [-1, 1]) for (let i = 0; i <= 7; i++) { const t = i / 7; put(h, d0, 3.4 - 5.6 * t, sd * 2.7 * t); }   // a swept blade
+    const tl = sg[sg.length - 1], dt = dir(sg.length - 1);
+    for (const sd of [-1, 1]) for (let i = 1; i <= 4; i++) put(tl, dt, -i * 0.9, sd * i * 0.55);   // and a forked tail
+  } else if (BTK === 'keen') {
+    [[1.4, 0.5, 0.25], [1.0, 1.1, 0.75]].forEach(([u0, v0, a0], m) => {
+      for (const sd of [-1, 1]) {
+        let u = u0, v = sd * v0;
+        for (let i = 1; i <= 6; i++) {
+          const t = i / 6, a = sd * (a0 + 0.45 * t) + Math.sin(S.t * 1.1 + m * 1.7 + sd + t * 2.2) * 0.22;
+          u += Math.cos(a) * 1.0; v += Math.sin(a) * 1.0; put(h, d0, u, v);
+        }
+      }
+    });
+  } else if (BTK === 'pair') {
+    for (let j = 1; j < sg.length - 1; j++) {
+      const dj = dir(j), r = segR(j) / sc;
+      for (const sd of [-1, 1]) {
+        const a = sd * (1.25 + Math.sin(S.t * 9 + j * 1.3 + (sd > 0 ? Math.PI : 0)) * 0.35);   // swept back, stepping
+        for (let i = 1; i <= 4; i++) { const l = r + i * 0.85; put(sg[j], dj, Math.cos(a) * l - 0.3 * i, Math.sin(a) * l); }
+      }
+    }
+  } else if (BTK === 'still') {
+    const gap = 1.3;
+    for (const sd of [-1, 1]) for (let i = 0; i <= 9; i++) { const t = i / 9; put(h, d0, -0.8 + 4.4 * t, sd * (3.2 * (1 - t) + gap * t + 1.0 * Math.sin(Math.PI * t))); }
+    const sw = Math.sin(S.t * 0.8) * 0.5;
+    for (let i = 1; i <= 5; i++) { const t = i / 5; put(h, d0, 0.4 + 5.4 * t, sw * t * t - 1.4 * Math.sin(Math.PI * t * 0.8)); }   // the stalk, and the lure at its end
+  }
+  return out;
+}
 function newBeast(x, y) {
   const seg = [];
   for (let i = 0; i < BT.segN; i++) seg.push({ x, y: y - i * 0.2 });
@@ -551,8 +596,9 @@ function hear(x, y, rad, loud, soft) {
   for (const b of beasts) {
     const h = b.seg[0];
     let d = Math.hypot(h.x - x, h.y - y);
-    if (b.dorm) { if (loud && d < 22) wakeTrap(b); continue; }
+    if (b.dorm) { if (loud && d < 14) wakeTrap(b); continue; }
     if (d > rad) continue;
+    b.homing = false;
     if (BT.freeze) b.wake = Math.max(b.wake || 0, S.t + (loud ? 3 : soft ? 2 : 1.5));
     if (b.watch) { if (loud && Math.random() < 0.4) mimics.push({ t: S.t + d / C.callSpeed + 0.6, b }); continue; }
     if (loud && S.t < (S.calm || 0)) { mimics.push({ t: S.t + d / C.callSpeed + 0.6, b }); loud = false; soft = true; }   // just woken: it answers, and comes slowly
@@ -561,7 +607,7 @@ function hear(x, y, rad, loud, soft) {
       callAt(h.x, h.y, d / C.callSpeed + 0.4);
       continue;
     }
-    if (loud && d > 85) { const r = Math.max(C.jumpMin, d * 0.7); if (place(b, r, r + 10, true)) d = Math.hypot(h.x - x, h.y - y); }
+    if (loud && d > 85 && !b.trap) { const r = Math.max(C.jumpMin, d * 0.7); if (place(b, r, r + 10, true)) d = Math.hypot(h.x - x, h.y - y); }
     const e = d * 0.06;
     b.tx = x + (Math.random() * 2 - 1) * e; b.ty = y + (Math.random() * 2 - 1) * e;
     if (b.mode !== 'chase') b.mode = 'hunt';
@@ -573,7 +619,7 @@ function stepBeast(b, dt) {
   const T = BT, h = b.seg[0], dS = Math.hypot(sub.x - h.x, sub.y - h.y), dk = Math.min(1, sub.y / 600), spS = Math.hypot(sub.vx, sub.vy);
   if (T.freeze && spS > 0.8 && dS < T.sense && los(h.x, h.y, sub.x, sub.y)) b.wake = Math.max(b.wake || 0, S.t + 1.2);   // it feels a moving craft close by
   const awake = !T.freeze || S.t < (b.wake || 0);
-  if (awake && dS < (S.lis > 0.6 ? T.senseStill : T.sense) && los(h.x, h.y, sub.x, sub.y)) { b.mode = 'chase'; b.tm = 2.5; }
+  if (awake && dS < (S.lis > 0.6 ? T.senseStill : T.sense) && los(h.x, h.y, sub.x, sub.y)) { b.mode = 'chase'; b.tm = 2.5; b.homing = false; }
   // the engine at speed carries a little way: a thing casting about shifts its search toward it
   if (!b.watch && (b.mode === 'roam' || b.mode === 'search') && spS > T.loudV && dS < T.hearEngine && S.t > (b.eT || 0)) {
     b.eT = S.t + 1.2; b.mode = 'search'; b.tx = sub.x; b.ty = sub.y; b.tm = Math.max(b.tm, 4);
@@ -589,7 +635,7 @@ function stepBeast(b, dt) {
     if (dS > T.sense * 1.4) { b.tm -= dt; if (b.tm <= 0) { b.mode = 'search'; b.tx = sub.x; b.ty = sub.y; b.tm = C.searchT; } }
   } else if (b.mode === 'hunt' || b.mode === 'drift') {
     sp = b.mode === 'hunt' ? T.hunt + dk * 0.8 : T.drift;
-    if (Math.hypot(tx - h.x, ty - h.y) < 2.5) { b.tm = b.mode === 'hunt' ? C.searchT : 4; b.mode = 'search'; }
+    if (Math.hypot(tx - h.x, ty - h.y) < 2.5) { if (b.homing) { b.homing = false; b.dorm = true; b.mode = 'roam'; b.vx = b.vy = 0; return; } b.tm = b.mode === 'hunt' ? C.searchT : 4; b.mode = 'search'; }
   } else if (b.mode === 'search') {
     sp = C.search; b.tm -= dt; b.wt -= dt;
     if (b.wt <= 0 || Math.hypot(b.wx - h.x, b.wy - h.y) < 1.5) { b.wx = b.tx + (Math.random() * 2 - 1) * 8; b.wy = b.ty + (Math.random() * 2 - 1) * 8; b.wt = 2; }
@@ -599,10 +645,12 @@ function stepBeast(b, dt) {
     b.wa += (Math.random() - 0.5) * dt * 1.5;
     tx = h.x + Math.cos(b.wa) * 5; ty = h.y + Math.sin(b.wa) * 5;
     b.drift -= dt;
-    if (b.drift <= 0) { b.drift = 12 + Math.random() * 8; b.tx = sub.x + (Math.random() * 2 - 1) * 28; b.ty = sub.y + (Math.random() * 2 - 1) * 28; b.mode = 'drift'; }
+    if (b.trap) { b.mode = 'drift'; b.tx = b.hx; b.ty = b.hy; b.homing = true; }   // the one from the cave, having lost you, goes back to it
+    else if (b.drift <= 0) { b.drift = 12 + Math.random() * 8; b.tx = sub.x + (Math.random() * 2 - 1) * 28; b.ty = sub.y + (Math.random() * 2 - 1) * 28; b.mode = 'drift'; }
   }
   if (open(h.x, h.y) < 0) sp *= C.rockK;
   if (!awake) sp = 0;
+  if (S.t < (S.grace || 0) || (!S.got && S.hold > 0)) sp = Math.min(sp, C.roam);   // while the box comes loose, and a moment after, it only stirs
   const dx = tx - h.x, dy = ty - h.y, dl = Math.hypot(dx, dy) || 1, k = 1 - Math.exp(-2.2 * dt);
   b.vx += (dx / dl * sp - b.vx) * k; b.vy += (dy / dl * sp - b.vy) * k;
   h.x += b.vx * dt; h.y = Math.max(2, h.y + b.vy * dt);
@@ -611,7 +659,7 @@ function stepBeast(b, dt) {
     const gp = C.segGap * T.scale;
     if (el > gp) { s.x = a.x + ex / el * gp; s.y = a.y + ey / el * gp; }
   }
-  if (dS > C.leash && !b.watch && (b.mode === 'roam' || b.mode === 'search')) place(b, 80, 105);
+  if (dS > C.leash && !b.watch && !b.trap && (b.mode === 'roam' || b.mode === 'search')) place(b, 80, 105);
   if (dS < C.catchR && S.stage === 'play') die();
 }
 
@@ -768,6 +816,10 @@ function update(dt) {
       for (let q = -nq; q <= nq; q++) { const aa = a + Math.PI + q * 0.42; becho.push({ x: s.x + Math.cos(aa) * r, y: s.y + Math.sin(aa) * r, t: S.t, k: 'b', pid: p.id, bd: !fr }); }
       hit = true;
     });
+    for (const b of beasts) for (const [x, y] of parts(b)) {   // feelers, legs, jaw, blade: one point each, this ping only
+      if (reach(x, y, 0.3) === null) continue;
+      becho.push({ x, y, t: S.t, k: 'b', pid: p.id, ap: true }); hit = true;
+    }
     if (hit && !p.heardBeast) { p.heardBeast = true; sfx.becho(0); }
     for (const c of giants) {
       let any = false;
@@ -813,7 +865,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b12';
+const BUILD = 'b13';
 const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -887,9 +939,9 @@ function draw() {
     let b, s, j;
     if (e.pid) {   // a creature's return: this ping's bright (and restless if it is the thing), the ping before's dim and still
       const now = S.pn === e.pid, life = Math.min(1, (C.hold + C.fade - age) / C.fade);
-      if (!now && e.bd) continue;   // of the ping before, only where its front end was
-      b = (now ? 0.7 + 0.3 * Math.exp(-age / 0.5) : 0.48) * life * (e.bd ? 0.5 : 1);
-      s = dot * (e.k === 'g' ? (now ? 1.5 : 1.15) : (now ? 1.9 : 1.35)); j = now && e.k === 'b' ? 2 * k : 0;
+      if (!now && (e.bd || e.ap)) continue;   // of the ping before, only where its front end was
+      b = (now ? 0.7 + 0.3 * Math.exp(-age / 0.5) : 0.48) * life * (e.bd ? 0.5 : e.ap ? 0.8 : 1);
+      s = dot * (e.k === 'g' ? (now ? 1.5 : 1.15) : e.ap ? 1.45 : (now ? 1.9 : 1.35)); j = now && e.k === 'b' ? 2 * k : 0;
     }
     else if (e.k === 'g') { b = Math.exp(-age / 1.6); s = dot * 1.5; j = 0; }        // big and calm
     else if (e.k === 'u') { b = 0.8 * Math.exp(-age / 1.1); s = dot; j = 0; }  // bubbles
