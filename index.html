@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>심해 핑</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Nanum+Gothic+Coding:wght@400;700&family=VT323&display=swap" rel="stylesheet">
+<style>
+/* VOICE   hushed horror toy, one screen, almost no words
+   IDEA    the amber sonar scope of a small deep-sea craft, seen through curved CRT glass
+   PICTURE the scope fills the page; walls exist only as echo returns that fade like phosphor
+   COLOUR  warm black housing, P3 amber phosphor, white-hot cores on the brightest returns
+   TYPE    VT323 for figures, Nanum Gothic Coding for the few Korean words
+   LAYOUT  the CRT fills the viewport inside a thin housing margin on phone and laptop alike */
+html,body{height:100%;margin:0;background:#080503;overflow:hidden}
+body{color-scheme:dark;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#wrap{position:fixed;inset:0;padding:max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));background:radial-gradient(120% 90% at 50% 40%,#140c06 0%,#080503 70%)}
+#crt{display:block;width:100%;height:100%;outline:none;cursor:crosshair}
+#err{position:fixed;left:12px;right:12px;bottom:12px;color:#ffb000;font:13px/1.4 monospace;white-space:pre-wrap;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="crt" tabindex="0" aria-label="소나 화면"></canvas></div>
+<div id="err" role="status"></div>
+<script>
+{
+'use strict';
+const TAU = Math.PI * 2;
+const DEBUG = /[?&]debug/.test(location.search);
+const C = {
+  view: 50,                 // meters across the shorter screen side
+  subR: 1.1, acc: 7.5, drag: 1.5, vmax: 4.6, bumpV: 1.1,
+  ps: 42, range: 46, cd: 1.4, rays: 600, fade: 1.8, hold: 7,
+  hearPing: 150, hearBump: 30, callSpeed: 55,
+  hunt: 5.0, chase: 3.9, drift: 2.2, roam: 1.0, search: 2.0, rockK: 0.5,
+  sense: 6, catchR: 2.0, searchT: 7, leash: 140, segN: 11, segGap: 1.25, jumpMin: 60,
+};
+
+/* ---------- noise and the trench ---------- */
+function rng(s) { s = (Math.abs(s | 0) % 2147483646) + 1; return () => (s = s * 16807 % 2147483647) / 2147483647; }
+function mkNoise(sd) {
+  const r = rng(sd), a = new Uint8Array(256), p = new Uint8Array(512);
+  for (let i = 0; i < 256; i++) a[i] = i;
+  for (let i = 255; i > 0; i--) { const j = (r() * (i + 1)) | 0, t = a[i]; a[i] = a[j]; a[j] = t; }
+  for (let i = 0; i < 512; i++) p[i] = a[i & 255];
+  const G = [[1, 1], [-1, 1], [1, -1], [-1, -1], [1.41, 0], [-1.41, 0], [0, 1.41], [0, -1.41]];
+  const gd = (h, x, y) => { const g = G[h & 7]; return g[0] * x + g[1] * y; };
+  return (x, y) => {
+    const X = Math.floor(x), Y = Math.floor(y), fx = x - X, fy = y - Y, xi = X & 255, yi = Y & 255;
+    const u = fx * fx * fx * (fx * (fx * 6 - 15) + 10), v = fy * fy * fy * (fy * (fy * 6 - 15) + 10);
+    const n00 = gd(p[p[xi] + yi], fx, fy), n10 = gd(p[p[xi + 1] + yi], fx - 1, fy);
+    const n01 = gd(p[p[xi] + yi + 1], fx, fy - 1), n11 = gd(p[p[xi + 1] + yi + 1], fx - 1, fy - 1);
+    const a0 = n00 + u * (n10 - n00), a1 = n01 + u * (n11 - n01);
+    return a0 + v * (a1 - a0);
+  };
+}
+let N = mkNoise(1), seed = 1;
+const axis = y => 24 * N(y * 0.011, 7.3) + 9 * N(y * 0.037, 19.1);
+const halfW = y => (6 + 7 * (0.5 + 0.5 * N(y * 0.019, 51.7))) * (1 - Math.min(0.3, y / 2500)) + Math.max(0, 12 - y) * 0.6;
+// > 0 open water, < 0 rock. The sea surface (y < 0) reflects like rock.
+function open(x, y) {
+  if (y < 0) return y;
+  const dx = Math.abs(x - axis(y));
+  let o = halfW(y) - dx + 3.0 * N(x * 0.12, y * 0.12) + 1.2 * N(x * 0.31 + 40.5, y * 0.31 + 3.3);
+  const cv = N(x * 0.028 + 91.1, y * 0.028 + 12.7);
+  if (cv > 0.22) o += (cv - 0.22) * 55;
+  const pl = N(x * 0.17 + 300.3, y * 0.17 + 70.9);
+  if (pl > 0.38) o -= (pl - 0.38) * 28;
+  return Math.max(o, 3.2 - dx);
+}
+function grad(x, y) { const h = 0.15; return [(open(x + h, y) - open(x - h, y)) / (2 * h), (open(x, y + h) - open(x, y - h)) / (2 * h)]; }
+function cast(px, py, a, maxR) {
+  const dx = Math.cos(a), dy = Math.sin(a);
+  let t = 0.2, v = open(px + dx * t, py + dy * t);
+  if (v < 0) return t;
+  while (t < maxR) {
+    const t2 = t + Math.min(1.2, Math.max(0.2, v * 0.25)), v2 = open(px + dx * t2, py + dy * t2);
+    if (v2 < 0) {
+      let lo = t, hi = t2;
+      for (let k = 0; k < 7; k++) { const m = (lo + hi) / 2; if (open(px + dx * m, py + dy * m) < 0) hi = m; else lo = m; }
+      return hi <= maxR ? hi : -1;
+    }
+    t = t2; v = v2;
+  }
+  return -1;
+}
+function los(ax, ay, bx, by) {
+  const d = Math.hypot(bx - ax, by - ay), n = Math.ceil(d / 0.5);
+  for (let i = 1; i < n; i++) if (open(ax + (bx - ax) * i / n, ay + (by - ay) * i / n) < 0) return false;
+  return true;
+}
+
+/* ---------- state ---------- */
+const S = { stage: 'standby', t: 0, tp: 0, td: 0, cd: 0, bcd: 0, shake: 0, intf: 0, maxD: 0, best: 0, moved: false, pinged: false, auto: 0, k: 1, ppm: 10, sx: 0, sy: 0 };
+const sub = { x: 0, y: 3, vx: 0, vy: 0 };
+const cam = { x: 0, y: 0 };
+let pings = [], becho = [], contacts = [], beasts = [];
+try { S.best = +localStorage.getItem('simhae-best') || 0; } catch (e) {}
+
+function reset(sd, at) {
+  seed = sd || (Math.random() * 1e9) | 0; N = mkNoise(seed);
+  sub.y = at && at.y > 3 ? at.y : 3; sub.x = at && at.y > 3 ? at.x : axis(sub.y); sub.vx = sub.vy = 0;
+  cam.x = sub.x; cam.y = sub.y;
+  pings = []; becho = []; contacts = []; beasts = [];
+  S.cd = 0; S.queued = false; S.maxD = sub.y; S.intf = 0;
+  if (at && at.b) for (const [x, y] of at.b) beasts.push(newBeast(x, y));
+}
+
+/* ---------- the thing below ---------- */
+const segR = j => 1.5 * (1 - j / C.segN) + 0.35;
+function newBeast(x, y) {
+  const seg = [];
+  for (let i = 0; i < C.segN; i++) seg.push({ x, y: y - i * 0.2 });
+  return { seg, vx: 0, vy: 0, mode: 'roam', tx: x, ty: y, tm: 0, wa: Math.random() * TAU, drift: 10 + Math.random() * 8, wx: x, wy: y, wt: 0 };
+}
+// puts the thing somewhere unseen in the trench below, r0..r1 meters away
+function place(b, r0, r1, side) {
+  for (let k = 0; k < 80; k++) {
+    const r = r0 + Math.random() * (r1 - r0), y = sub.y + r * (side ? 0.6 + Math.random() * 0.3 : 0.85 + Math.random() * 0.15);
+    const x = axis(y) + (Math.random() * 2 - 1) * (halfW(y) + 25), dd = Math.hypot(x - sub.x, y - sub.y);
+    if (dd >= Math.max(C.jumpMin, r0 * 0.7) && dd <= r1 + 25 && open(x, y) > 3) { for (const s of b.seg) { s.x = x; s.y = y; } b.mode = 'roam'; b.vx = b.vy = 0; return true; }
+  }
+  return false;
+}
+// a ping is loud: out of sight, the thing closes half the distance at once
+function hear(x, y, rad, loud) {
+  for (const b of beasts) {
+    const h = b.seg[0];
+    let d = Math.hypot(h.x - x, h.y - y);
+    if (d > rad) continue;
+    if (loud && d > 85) { const r = Math.max(C.jumpMin, d * 0.7); if (place(b, r, r + 10, true)) d = Math.hypot(h.x - x, h.y - y); }
+    const e = d * 0.06;
+    b.tx = x + (Math.random() * 2 - 1) * e; b.ty = y + (Math.random() * 2 - 1) * e;
+    if (b.mode !== 'chase') b.mode = 'hunt';
+    sfx.call(d, d / C.callSpeed + 0.4);
+  }
+}
+function stepBeast(b, dt) {
+  const h = b.seg[0], dS = Math.hypot(sub.x - h.x, sub.y - h.y), dk = Math.min(1, sub.y / 600);
+  if (dS < C.sense && los(h.x, h.y, sub.x, sub.y)) { b.mode = 'chase'; b.tm = 2.5; }
+  let sp = C.roam, tx = b.tx, ty = b.ty;
+  if (b.mode === 'chase') {
+    tx = sub.x; ty = sub.y; sp = C.chase + dk * 0.3;
+    if (dS > C.sense * 1.4) { b.tm -= dt; if (b.tm <= 0) { b.mode = 'search'; b.tx = sub.x; b.ty = sub.y; b.tm = C.searchT; } }
+  } else if (b.mode === 'hunt' || b.mode === 'drift') {
+    sp = b.mode === 'hunt' ? C.hunt + dk * 0.8 : C.drift;
+    if (Math.hypot(tx - h.x, ty - h.y) < 2.5) { b.tm = b.mode === 'hunt' ? C.searchT : 4; b.mode = 'search'; }
+  } else if (b.mode === 'search') {
+    sp = C.search; b.tm -= dt; b.wt -= dt;
+    if (b.wt <= 0 || Math.hypot(b.wx - h.x, b.wy - h.y) < 1.5) { b.wx = b.tx + (Math.random() * 2 - 1) * 8; b.wy = b.ty + (Math.random() * 2 - 1) * 8; b.wt = 2; }
+    tx = b.wx; ty = b.wy;
+    if (b.tm <= 0) b.mode = 'roam';
+  } else {
+    b.wa += (Math.random() - 0.5) * dt * 1.5;
+    tx = h.x + Math.cos(b.wa) * 5; ty = h.y + Math.sin(b.wa) * 5;
+    b.drift -= dt;
+    if (b.drift <= 0) { b.drift = 12 + Math.random() * 8; b.tx = sub.x + (Math.random() * 2 - 1) * 28; b.ty = sub.y + (Math.random() * 2 - 1) * 28; b.mode = 'drift'; }
+  }
+  if (open(h.x, h.y) < 0) sp *= C.rockK;
+  const dx = tx - h.x, dy = ty - h.y, dl = Math.hypot(dx, dy) || 1, k = 1 - Math.exp(-2.2 * dt);
+  b.vx += (dx / dl * sp - b.vx) * k; b.vy += (dy / dl * sp - b.vy) * k;
+  h.x += b.vx * dt; h.y = Math.max(2, h.y + b.vy * dt);
+  for (let j = 1; j < b.seg.length; j++) {
+    const a = b.seg[j - 1], s = b.seg[j], ex = s.x - a.x, ey = s.y - a.y, el = Math.hypot(ex, ey);
+    if (el > C.segGap) { s.x = a.x + ex / el * C.segGap; s.y = a.y + ey / el * C.segGap; }
+  }
+  if (dS > C.leash && (b.mode === 'roam' || b.mode === 'search')) place(b, 80, 105);
+  if (dS < C.catchR && S.stage === 'play') die();
+}
+
+/* ---------- the craft ---------- */
+const keys = new Set(), ptrs = new Map();
+function input() {
+  let ix = (keys.has('d') || keys.has('arrowright') ? 1 : 0) - (keys.has('a') || keys.has('arrowleft') ? 1 : 0);
+  let iy = (keys.has('s') || keys.has('arrowdown') ? 1 : 0) - (keys.has('w') || keys.has('arrowup') ? 1 : 0);
+  for (const p of ptrs.values()) {
+    if (S.t - p.t0 < 0.12 && p.dist < 14) continue;
+    const dx = p.x * S.k - S.sx, dy = p.y * S.k - S.sy, l = Math.hypot(dx, dy), dead = 10 * S.k;
+    if (l > dead) { const m = Math.min(1, (l - dead) / (Math.min(SW, SH) * 0.22)); ix += dx / l * m; iy += dy / l * m; }
+    break;
+  }
+  const m = Math.hypot(ix, iy);
+  if (m > 1) { ix /= m; iy /= m; }
+  if (m > 0.05) S.moved = true;
+  return [ix, iy];
+}
+function stepSub(dt) {
+  const [ix, iy] = input();
+  sub.vx += ix * C.acc * dt; sub.vy += iy * C.acc * dt;
+  const dm = Math.exp(-C.drag * dt); sub.vx *= dm; sub.vy *= dm;
+  const sp = Math.hypot(sub.vx, sub.vy);
+  if (sp > C.vmax) { sub.vx *= C.vmax / sp; sub.vy *= C.vmax / sp; }
+  sub.x += sub.vx * dt; sub.y += sub.vy * dt;
+  if (sub.y < C.subR) { sub.y = C.subR; sub.vy = Math.max(0, sub.vy); }
+  for (let it = 0; it < 3; it++) {
+    const o = open(sub.x, sub.y);
+    if (o >= C.subR) break;
+    const [gx, gy] = grad(sub.x, sub.y), gl = Math.hypot(gx, gy) || 1, nx = gx / gl, ny = gy / gl;
+    const push = Math.min(1.5, (C.subR - o) / gl);
+    sub.x += nx * push; sub.y += ny * push;
+    const vn = sub.vx * nx + sub.vy * ny;
+    if (vn < 0) {
+      sub.vx -= nx * vn * 1.3; sub.vy -= ny * vn * 1.3;
+      if (-vn > C.bumpV && S.bcd <= 0) bump(-vn, nx, ny);
+    }
+  }
+}
+function bump(v, nx, ny) {
+  S.bcd = 0.5;
+  const k = Math.min(1, v / 3.5), a0 = Math.atan2(-ny, -nx);
+  hear(sub.x, sub.y, C.hearBump * (0.4 + 0.6 * k));
+  sfx.thud(k);
+  S.shake = Math.max(S.shake, 3 + 7 * k);
+  for (let i = -6; i <= 6; i++) {
+    const a = a0 + i * 0.13, d = cast(sub.x, sub.y, a, 3.5);
+    if (d > 0) contacts.push({ x: sub.x + Math.cos(a) * d, y: sub.y + Math.sin(a) * d, t: S.t });
+  }
+}
+function ping(free) {
+  if (S.stage !== 'play') return;
+  if (S.cd > 0 && !free) { if (S.cd < 0.7) S.queued = true; else sfx.tick(); return; }
+  S.queued = false;
+  const n = C.rays, d = new Float32Array(n), hits = [];
+  for (let i = 0; i < n; i++) { d[i] = cast(sub.x, sub.y, i / n * TAU, C.range); if (d[i] > 0) hits.push(d[i]); }
+  const clut = [];
+  for (let c = 0; c < 70; c++) {
+    const i = (Math.random() * n) | 0, r = 3 + Math.random() * (C.range - 3);
+    if (d[i] < 0 || r < d[i] - 0.5) clut.push(i, r);
+  }
+  pings.push({ x: sub.x, y: sub.y, t0: S.t, d, n, clut });
+  if (!free) S.cd = C.cd;
+  if (!free) { S.pinged = true; hear(sub.x, sub.y, C.hearPing, true); }
+  sfx.ping();
+  if (hits.length) { hits.sort((a, b) => a - b); sfx.ret(hits[hits.length >> 1] / C.ps, Math.min(1, hits.length / 300)); }
+}
+function die() {
+  S.stage = 'dead'; S.td = S.t;
+  S.best = Math.max(S.best, S.maxD);
+  try { localStorage.setItem('simhae-best', String(Math.floor(S.best))); } catch (e) {}
+  sfx.death();
+}
+
+/* ---------- step ---------- */
+function update(dt) {
+  S.t += dt;
+  if (S.stage === 'power' && S.t - S.tp > 0.75) { S.stage = 'play'; S.auto = S.t + 0.45; }
+  if (S.stage === 'play') {
+    if (S.auto && S.t >= S.auto) { S.auto = 0; ping(true); }
+    S.cd = Math.max(0, S.cd - dt); S.bcd -= dt;
+    if (S.queued && S.cd <= 0) ping();
+    stepSub(dt);
+    if (beasts.length === 0 && sub.y > 40) { const b = newBeast(0, 0); if (place(b, 95, 120, true)) beasts.push(b); }
+    if (beasts.length === 1 && sub.y > 320) { const b = newBeast(0, 0); if (place(b, 95, 120, true)) beasts.push(b); }
+    for (const b of beasts) stepBeast(b, dt);
+    S.maxD = Math.max(S.maxD, sub.y);
+  }
+  // the wavefront meets the thing: its echo comes back as a blot, not a wall
+  for (const p of pings) {
+    const R0 = (S.t - dt - p.t0) * C.ps, R1 = (S.t - p.t0) * C.ps;
+    if (R0 > C.range) continue;
+    let hit = false;
+    for (const b of beasts) b.seg.forEach((s, j) => {
+      const r = segR(j), dx = s.x - p.x, dy = s.y - p.y, dn = Math.hypot(dx, dy) - r;
+      if (dn <= Math.max(0, R0) || dn > R1 || dn > C.range) return;
+      const a = Math.atan2(dy, dx), i = ((Math.round(a / TAU * p.n) % p.n) + p.n) % p.n, w = p.d[i];
+      if (w >= 0 && w < dn) return;
+      for (let q = -2; q <= 2; q++) { const aa = a + Math.PI + q * 0.42; becho.push({ x: s.x + Math.cos(aa) * r, y: s.y + Math.sin(aa) * r, t: S.t }); }
+      hit = true;
+    });
+    if (hit && !p.heardBeast) { p.heardBeast = true; sfx.becho(); }
+  }
+  const lead = Math.min(SW, SH) / S.ppm * 0.1;
+  const kc = 1 - Math.exp(-3 * dt);
+  cam.x += (sub.x - cam.x) * kc; cam.y += (sub.y + lead - cam.y) * kc;
+  S.shake *= Math.exp(-8 * dt);
+  let dmin = 1e9;
+  for (const b of beasts) dmin = Math.min(dmin, Math.hypot(b.seg[0].x - sub.x, b.seg[0].y - sub.y));
+  let target = Math.max(0, Math.min(1, (32 - dmin) / 26));
+  if (S.stage === 'dead') target = S.t - S.td < 0.9 ? 1 : S.t - S.td < 1.6 ? 0.55 : 0.3;
+  S.intf += (target - S.intf) * (1 - Math.exp(-4 * dt));
+  const life = C.range / C.ps + C.hold;
+  pings = pings.filter(p => S.t - p.t0 < life);
+  becho = becho.filter(e => S.t - e.t < 3);
+  contacts = contacts.filter(e => S.t - e.t < 2);
+  sfx.update(S.intf);
+}
+
+/* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
+let crt = document.getElementById('crt');
+const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
+const report = m => { if (!errBox.textContent) errBox.textContent = '오류: ' + m; };
+addEventListener('error', e => report(e.message));
+const scn = document.createElement('canvas'), g = scn.getContext('2d');
+let SW = 2, SH = 2, GLW = 2, GLH = 2;
+let INK = '255,255,255';
+const FIG = 'VT323, monospace', KOR = '"Nanum Gothic Coding", monospace';
+const pad = n => String(Math.max(0, Math.floor(n))).padStart(4, '0');
+function bright(age) {
+  if (age < 0) return 0;
+  const b = age < 0.06 ? 1 : 0.14 + 0.86 * Math.exp(-age / C.fade);
+  return b * Math.max(0, Math.min(1, (C.hold - age) / 2));
+}
+function draw() {
+  const W = SW, H = SH, k = S.k, ppm = S.ppm;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+  const sh = S.shake * k, ox = W / 2 - cam.x * ppm + (Math.random() - 0.5) * sh, oy = H / 2 - cam.y * ppm + (Math.random() - 0.5) * sh;
+  const X = x => x * ppm + ox, Y = y => y * ppm + oy;
+  S.sx = X(sub.x); S.sy = Y(sub.y);
+  const lw = Math.max(1.1, ppm * 0.1), dot = lw * 1.7;
+  if (S.stage === 'standby') { standby(W, H, k); return; }
+  if (DEBUG) debugField(X, Y, W, H, ppm);
+  const LV = 6, lost = S.stage === 'dead' && S.t - S.td > 0.9;
+  for (const p of lost ? [] : pings) {
+    const age0 = S.t - p.t0, lines = [], dots = [];
+    for (let l = 0; l < LV; l++) { lines.push(new Path2D()); dots.push(new Path2D()); }
+    for (let i = 0; i < p.n; i++) {
+      const d = p.d[i];
+      if (d < 0) continue;
+      const b = bright(age0 - d / C.ps);
+      if (b <= 0.01) continue;
+      const a = i / p.n * TAU, wx = p.x + Math.cos(a) * d, wy = p.y + Math.sin(a) * d, l = Math.min(LV - 1, (b * LV) | 0);
+      const x = X(wx), y = Y(wy);
+      dots[l].rect(x - dot / 2, y - dot / 2, dot, dot);
+      const j = (i + 1) % p.n, d2 = p.d[j];
+      if (d2 < 0 || age0 - d2 / C.ps < 0) continue;
+      const a2 = j / p.n * TAU, vx = p.x + Math.cos(a2) * d2, vy = p.y + Math.sin(a2) * d2;
+      if (Math.hypot(vx - wx, vy - wy) < 1.7) { lines[l].moveTo(x, y); lines[l].lineTo(X(vx), Y(vy)); }
+    }
+    g.lineWidth = lw;
+    for (let l = 0; l < LV; l++) {
+      const al = (l + 0.6) / LV;
+      g.strokeStyle = `rgba(${INK},${al * 0.75})`; g.stroke(lines[l]);
+      g.fillStyle = `rgba(${INK},${al})`; g.fill(dots[l]);
+    }
+    g.fillStyle = `rgba(${INK},0.3)`;
+    for (let c = 0; c < p.clut.length; c += 2) {
+      const i = p.clut[c], r = p.clut[c + 1], age = age0 - r / C.ps;
+      if (age < 0 || age > 0.5) continue;
+      const a = i / p.n * TAU, s = dot * 0.8;
+      g.globalAlpha = 1 - age / 0.5;
+      g.fillRect(X(p.x + Math.cos(a) * r) - s / 2, Y(p.y + Math.sin(a) * r) - s / 2, s, s);
+    }
+    g.globalAlpha = 1;
+    const R = age0 * C.ps;
+    if (R < C.range) {
+      g.beginPath();
+      let pen = false;
+      for (let i = 0; i <= p.n; i += 2) {
+        const ii = i % p.n, d = p.d[ii];
+        if (d < 0 || d > R) { const a = ii / p.n * TAU, x = X(p.x + Math.cos(a) * R), y = Y(p.y + Math.sin(a) * R); pen ? g.lineTo(x, y) : g.moveTo(x, y); pen = true; } else pen = false;
+      }
+      g.strokeStyle = `rgba(${INK},${0.7 * (1 - R / C.range) ** 1.2})`; g.lineWidth = lw; g.stroke();
+      if (age0 < 0.18) { g.fillStyle = `rgba(${INK},${1 - age0 / 0.18})`; g.beginPath(); g.arc(X(p.x), Y(p.y), (4 + age0 * 40) * k, 0, TAU); g.fill(); }
+    }
+  }
+  for (const e of lost ? [] : becho) {
+    const age = S.t - e.t, b = Math.exp(-age / 0.9), s = dot * 1.9;
+    g.fillStyle = `rgba(${INK},${b})`;
+    g.fillRect(X(e.x) - s / 2 + (Math.random() - 0.5) * 2 * k, Y(e.y) - s / 2 + (Math.random() - 0.5) * 2 * k, s, s);
+  }
+  for (const e of contacts) { const b = Math.exp(-(S.t - e.t) / 0.5); g.fillStyle = `rgba(${INK},${b})`; g.fillRect(X(e.x) - dot / 2, Y(e.y) - dot / 2, dot, dot); }
+  if (S.stage !== 'dead') craft(k);
+  tape(W, H, k, ppm, Y, oy);
+  if (S.stage === 'play' && !(S.pinged && S.moved) && S.t - S.tp < 25) hint(W, H, k);
+  if (S.stage === 'dead') dead(W, H, k);
+}
+function craft(k) {
+  const x = S.sx, y = S.sy, r = 4.5 * k;
+  g.strokeStyle = `rgba(${INK},0.95)`; g.lineWidth = Math.max(1.2, 1.4 * k);
+  g.beginPath(); g.moveTo(x - r * 1.5, y); g.lineTo(x, y - r); g.lineTo(x + r * 1.5, y); g.lineTo(x, y + r); g.closePath(); g.stroke();
+  const sp = Math.hypot(sub.vx, sub.vy);
+  if (sp > 0.3) { g.beginPath(); g.moveTo(x + sub.vx / sp * r * 1.9, y + sub.vy / sp * r * 1.9); g.lineTo(x + sub.vx / sp * r * (1.9 + sp * 0.9), y + sub.vy / sp * r * (1.9 + sp * 0.9)); g.stroke(); }
+  if (S.cd > 0) {
+    g.strokeStyle = `rgba(${INK},0.35)`; g.lineWidth = Math.max(1, k);
+    g.beginPath(); g.arc(x, y, 12 * k, -Math.PI / 2, -Math.PI / 2 + TAU * (1 - S.cd / C.cd)); g.stroke();
+  }
+}
+function tape(W, H, k, ppm, Y, oy) {
+  const tx = W - Math.round(30 * k), top = H * 0.1, bot = H * 0.9;
+  g.lineWidth = Math.max(1, k);
+  g.strokeStyle = `rgba(${INK},0.2)`; g.beginPath(); g.moveTo(tx, top); g.lineTo(tx, bot); g.stroke();
+  const yc = Math.max(top, Math.min(bot, S.sy));
+  g.font = `${Math.round(15 * k)}px ${FIG}`; g.textAlign = 'right'; g.textBaseline = 'middle';
+  for (let m = Math.max(0, Math.ceil((top - oy) / ppm / 10) * 10); m * ppm + oy <= bot; m += 10) {
+    const y = Y(m), big = m % 50 === 0;
+    g.strokeStyle = `rgba(${INK},${big ? 0.45 : 0.25})`;
+    g.beginPath(); g.moveTo(tx - (big ? 10 : 5) * k, y); g.lineTo(tx, y); g.stroke();
+    if (big && Math.abs(y - yc) > 16 * k) { g.fillStyle = `rgba(${INK},0.35)`; g.fillText(String(m), tx - 14 * k, y); }
+  }
+  if (S.best > 0) {
+    const y = Y(S.best);
+    if (y > top && y < bot) {
+      g.strokeStyle = `rgba(${INK},0.5)`;
+      for (const o of [-2, 2]) { g.beginPath(); g.moveTo(tx - 7 * k, y + o * k); g.lineTo(tx + 7 * k, y + o * k); g.stroke(); }
+    }
+  }
+  g.fillStyle = `rgba(${INK},0.9)`;
+  g.beginPath(); g.moveTo(tx - 1 * k, yc); g.lineTo(tx - 8 * k, yc - 4 * k); g.lineTo(tx - 8 * k, yc + 4 * k); g.closePath(); g.fill();
+  g.font = `${Math.round(22 * k)}px ${FIG}`;
+  g.fillText(pad(sub.y), tx - 12 * k, yc);
+}
+function hint(W, H, k) {
+  const coarse = matchMedia('(pointer: coarse)').matches, a = Math.min(1, (S.t - S.tp - 1) / 0.6) * 0.75;
+  if (a <= 0) return;
+  const rows = coarse ? [['탭', '핑'], ['누르고 있기', '이동']] : [['스페이스 · 클릭', '핑'], ['WASD · 누르고 있기', '이동']];
+  g.font = `${Math.round(15 * k)}px ${KOR}`; g.textBaseline = 'middle';
+  rows.forEach(([key, act], i) => {
+    const y = H - (78 - i * 26) * k;
+    g.fillStyle = `rgba(${INK},${a * 0.6})`; g.textAlign = 'right'; g.fillText(key, W / 2 - 10 * k, y);
+    g.fillStyle = `rgba(${INK},${a})`; g.textAlign = 'left'; g.fillText(act, W / 2 + 10 * k, y);
+  });
+}
+function dead(W, H, k) {
+  const a = Math.min(1, Math.max(0, (S.t - S.td - 1.1) / 0.5));
+  if (a <= 0) return;
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = `rgba(${INK},${a})`; g.font = `700 ${Math.round(30 * k)}px ${KOR}`; g.fillText('신호 끊김', W / 2, H / 2 - 40 * k);
+  g.font = `${Math.round(30 * k)}px ${FIG}`; g.fillText(pad(S.maxD) + ' m', W / 2, H / 2 + 6 * k);
+  g.fillStyle = `rgba(${INK},${a * 0.5})`; g.font = `${Math.round(14 * k)}px ${KOR}`;
+  g.fillText('기록 ' + pad(S.best) + ' m', W / 2, H / 2 + 36 * k);
+  if (S.t - S.td > 1.8 && (S.t * 1.6) % 1 < 0.6) { g.fillStyle = `rgba(${INK},0.7)`; g.fillText('탭하여 다시', W / 2, H / 2 + 86 * k); }
+}
+function standby(W, H, k) {
+  if ((S.t * 1.2) % 1 > 0.62) return;
+  g.fillStyle = `rgba(${INK},0.75)`; g.font = `${Math.round(16 * k)}px ${KOR}`; g.textAlign = 'left'; g.textBaseline = 'middle';
+  const tw = g.measureText('탭하여 전원').width, x = W / 2 - tw / 2 + 9 * k, y = H / 2;
+  g.beginPath(); g.moveTo(x - 18 * k, y - 6 * k); g.lineTo(x - 8 * k, y); g.lineTo(x - 18 * k, y + 6 * k); g.closePath(); g.fill();
+  g.fillText('탭하여 전원', x, y);
+}
+function debugField(X, Y, W, H, ppm) {
+  const st = 1.2, x0 = (0 - (X(0) - 0)) / ppm, y0 = (0 - Y(0)) / ppm;
+  g.fillStyle = 'rgba(255,255,255,0.08)';
+  for (let wy = Math.floor(y0); wy < y0 + H / ppm; wy += st) for (let wx = Math.floor(x0); wx < x0 + W / ppm; wx += st) if (open(wx, wy) < 0) g.fillRect(X(wx), Y(wy), 2, 2);
+  g.strokeStyle = 'rgba(255,255,255,0.6)';
+  for (const b of beasts) b.seg.forEach((s, j) => { g.beginPath(); g.arc(X(s.x), Y(s.y), segR(j) * ppm, 0, TAU); g.stroke(); });
+}
+
+/* ---------- glass: phosphor persistence, bloom, curvature, scanlines ---------- */
+let gl = null, P = {}, tex = {}, fbo = [], cur = 0;
+const VS = 'attribute vec2 p;varying vec2 v;void main(){v=p*.5+.5;gl_Position=vec4(p,0.,1.);}';
+const FS_P = 'precision mediump float;varying vec2 v;uniform sampler2D s,q;uniform float k;void main(){vec3 a=texture2D(s,v).rgb;vec3 b=max(texture2D(q,v).rgb*k-vec3(1.5/255.),0.);gl_FragColor=vec4(max(a,b),1.);}';
+const FS_D = `#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying vec2 v;
+uniform sampler2D s;uniform vec2 res,tx;uniform float t,nz,pw,lines;
+float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+void main(){
+  vec2 u=v-.5;
+  u.y/=max(.004,smoothstep(.1,.75,pw));u.x/=max(.03,smoothstep(0.,.3,pw));
+  vec2 c=u*2.;
+  c.x*=1.+.028*c.y*c.y;c.y*=1.+.045*c.x*c.x;
+  vec2 w=c*.5+.5;
+  float ln=floor(w.y*lines*.5);
+  w.x+=(h(vec2(ln,floor(t*24.)))-.5)*.016*nz*nz+sin(w.y*36.+t*7.)*.0025*nz;
+  float L=texture2D(s,w).r*.9;
+  float bl=0.;
+  for(int i=0;i<12;i++){float a=float(i)*.5236;vec2 o=vec2(cos(a),sin(a))*tx;bl+=texture2D(s,w+o*2.).r+texture2D(s,w+o*5.5).r*.7;}
+  L+=bl/20.4*1.25;
+  float roll=fract(w.y*.8-t*.33);
+  L+=smoothstep(0.,.06,roll)*smoothstep(.2,.06,roll)*.22*nz;
+  L+=h(w*res+fract(t))*.55*nz*nz+(h(w*res*.7+t)-.5)*.05;
+  vec3 col=vec3(1.,.6,.12)*smoothstep(0.,.95,L)*1.05+vec3(1.,.87,.64)*smoothstep(.8,1.7,L)*.55;
+  col+=vec3(.034,.017,.006);
+  col*=.8+.2*sin(w.y*lines*3.14159);
+  vec2 cc=w*2.-1.;
+  col*=1.-.28*dot(cc*cc,cc*cc);
+  col+=vec3(1.,.82,.62)*.02*smoothstep(1.,0.,length(cc-vec2(-.5,.62)));
+  col*=1.+2.*(1.-smoothstep(.55,1.,pw));
+  vec2 pp=(w-.5)*res;float rad=min(res.x,res.y)*.045;vec2 q=abs(pp)-(res*.5-rad);
+  float dd=length(max(q,0.))+min(max(q.x,q.y),0.)-rad;
+  float m=smoothstep(1.5,-1.5,dd);
+  vec3 bez=vec3(.022,.014,.009)+vec3(1.,.6,.12)*.03*exp(-max(dd,0.)/18.)*step(.01,pw);
+  gl_FragColor=vec4(mix(bez,col,m),1.);
+}`;
+function initGL() {
+  try { gl = crt.getContext('webgl', { alpha: false, antialias: false, premultipliedAlpha: false }); } catch (e) { gl = null; }
+  if (!gl) return false;
+  crt.addEventListener('webglcontextlost', e => { e.preventDefault(); fallback(); });
+  const sh = (type, src) => { const o = gl.createShader(type); gl.shaderSource(o, src); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
+  const prog = fs => { const o = gl.createProgram(); gl.attachShader(o, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(o, sh(gl.FRAGMENT_SHADER, fs)); gl.bindAttribLocation(o, 0, 'p'); gl.linkProgram(o); if (!gl.getProgramParameter(o, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(o)); return o; };
+  try { P.p = prog(FS_P); P.d = prog(FS_D); } catch (e) { console.warn(e); gl = null; return false; }
+  const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  tex.s = mkTex(); tex.a = mkTex(); tex.b = mkTex();
+  fbo = [tex.a, tex.b].map(t => { const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return f; });
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return true;
+}
+function mkTex() {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  for (const [p, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, p, v);
+  return t;
+}
+function sizeTex(t, w, h) { gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); }
+function resize() {
+  const cw = Math.max(2, crt.clientWidth), ch = Math.max(2, crt.clientHeight), dpr = window.devicePixelRatio || 1;
+  const sk = Math.min(dpr, 1.5, 1400 / Math.max(cw, ch));
+  SW = Math.round(cw * sk); SH = Math.round(ch * sk); scn.width = SW; scn.height = SH;
+  S.k = SW / cw; S.ppm = Math.min(SW, SH) / C.view;
+  if (gl) {
+    const gk = Math.min(dpr, 1.5);
+    GLW = crt.width = Math.round(cw * gk); GLH = crt.height = Math.round(ch * gk);
+    sizeTex(tex.a, SW, SH); sizeTex(tex.b, SW, SH);
+  } else { crt.width = SW; crt.height = SH; }
+}
+let ctx2 = null, ro = null;
+function fallback() {
+  gl = null; INK = '255,176,0';
+  const c2 = document.createElement('canvas');
+  c2.id = 'crt'; c2.tabIndex = 0; c2.setAttribute('aria-label', '소나 화면');
+  if (ro) ro.unobserve(crt);
+  crt.replaceWith(c2); crt = c2; ctx2 = crt.getContext('2d');
+  if (ro) ro.observe(crt);
+  resize();
+}
+function present(dt) {
+  if (!gl) { if (ctx2) ctx2.drawImage(scn, 0, 0); return; }
+  gl.bindTexture(gl.TEXTURE_2D, tex.s);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, scn);
+  const src = cur ? tex.b : tex.a, dst = cur ? 0 : 1;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo[dst]); gl.viewport(0, 0, SW, SH);
+  gl.useProgram(P.p);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex.s);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, src);
+  gl.uniform1i(gl.getUniformLocation(P.p, 's'), 0); gl.uniform1i(gl.getUniformLocation(P.p, 'q'), 1);
+  gl.uniform1f(gl.getUniformLocation(P.p, 'k'), Math.exp(-dt / 0.07));
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, GLW, GLH);
+  gl.useProgram(P.d);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, dst ? tex.b : tex.a);
+  const U = n => gl.getUniformLocation(P.d, n);
+  gl.uniform1i(U('s'), 0);
+  gl.uniform2f(U('res'), GLW, GLH); gl.uniform2f(U('tx'), 1 / SW, 1 / SH);
+  gl.uniform1f(U('t'), S.t); gl.uniform1f(U('nz'), S.intf);
+  gl.uniform1f(U('pw'), S.stage === 'power' ? Math.min(1, (S.t - S.tp) / 0.75) : 1);
+  gl.uniform1f(U('lines'), crt.clientHeight / 2.2);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  cur = dst;
+}
+
+/* ---------- sound ---------- */
+const sfx = (() => {
+  let A = null, M, wet, drone, crack, white, brown;
+  const env = (node, t, a, peak, dec, out) => {
+    const gn = A.createGain(); gn.gain.setValueAtTime(0.0001, t);
+    gn.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t + a); gn.gain.exponentialRampToValueAtTime(0.0001, t + a + dec);
+    node.connect(gn); for (const o of out) gn.connect(o); return gn;
+  };
+  const buf = kind => {
+    const n = A.sampleRate * 2, b = A.createBuffer(1, n, A.sampleRate), d = b.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < n; i++) { const w = Math.random() * 2 - 1; if (kind) { last = (last + 0.02 * w) / 1.02; d[i] = last * 3.5; } else d[i] = w; }
+    return b;
+  };
+  const src = (b, loop) => { const s = A.createBufferSource(); s.buffer = b; s.loop = !!loop; return s; };
+  const filt = (type, f, q) => { const o = A.createBiquadFilter(); o.type = type; o.frequency.value = f; if (q) o.Q.value = q; return o; };
+  return {
+    init() {
+      if (A) { A.resume(); return; }
+      try { A = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
+      M = A.createGain(); M.gain.value = 0.9;
+      const comp = A.createDynamicsCompressor(); M.connect(comp); comp.connect(A.destination);
+      const dl = A.createDelay(1), fb = A.createGain(), lp = filt('lowpass', 1500);
+      dl.delayTime.value = 0.29; fb.gain.value = 0.38; wet = A.createGain(); wet.gain.value = 0.5;
+      wet.connect(dl); dl.connect(lp); lp.connect(fb); fb.connect(dl); lp.connect(M);
+      white = buf(0); brown = buf(1);
+      const amb = src(brown, true), al = filt('lowpass', 300), ag = A.createGain(); ag.gain.value = 0.14;
+      amb.connect(al); al.connect(ag); ag.connect(M); amb.start();
+      drone = A.createGain(); drone.gain.value = 0;
+      const dlp = filt('lowpass', 150);
+      for (const f of [38, 40.4]) { const o = A.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.connect(dlp); o.start(); }
+      dlp.connect(drone); drone.connect(M);
+      crack = A.createGain(); crack.gain.value = 0;
+      const cs = src(white, true), cb = filt('bandpass', 2600, 0.8); cs.connect(cb); cb.connect(crack); crack.connect(M); cs.start();
+    },
+    ping() {
+      if (!A) return; const t = A.currentTime, o = A.createOscillator();
+      o.frequency.setValueAtTime(1250, t); o.frequency.exponentialRampToValueAtTime(1070, t + 1.0);
+      env(o, t, 0.004, 0.26, 1.5, [M, wet]); o.start(t); o.stop(t + 1.7);
+    },
+    ret(delay, vol) {
+      if (!A) return; const t = A.currentTime + delay, o = A.createOscillator(), lp = filt('lowpass', 1300);
+      o.frequency.value = 1070; o.connect(lp); env(lp, t, 0.012, 0.05 + 0.07 * vol, 0.4, [M, wet]); o.start(t); o.stop(t + 0.6);
+    },
+    tick() {
+      if (!A) return; const t = A.currentTime, s = src(white), bp = filt('bandpass', 1800, 4);
+      s.connect(bp); env(bp, t, 0.002, 0.12, 0.05, [M]); s.start(t); s.stop(t + 0.1);
+    },
+    becho() {
+      if (!A) return; const t = A.currentTime;
+      for (const f of [231, 246]) { const o = A.createOscillator(); o.type = 'triangle'; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * 0.82, t + 0.9); env(o, t, 0.01, 0.09, 0.9, [M, wet]); o.start(t); o.stop(t + 1.1); }
+    },
+    call(d, delay) {
+      if (!A) return; const t = A.currentTime + delay, o = A.createOscillator(), lp = filt('lowpass', Math.max(110, 520 - d * 2.6));
+      const trem = A.createOscillator(), tg = A.createGain(), mod = A.createGain();
+      o.type = 'sawtooth'; o.frequency.setValueAtTime(74, t); o.frequency.exponentialRampToValueAtTime(34, t + 2.7);
+      trem.frequency.value = 6.5; tg.gain.value = 0.5; mod.gain.value = 0.6; trem.connect(tg); tg.connect(mod.gain);
+      o.connect(lp); lp.connect(mod);
+      env(mod, t, 0.35, 0.45 * Math.max(0.05, 1 - d / 170) ** 1.5, 2.5, [M, wet]);
+      o.start(t); trem.start(t); o.stop(t + 3.2); trem.stop(t + 3.2);
+    },
+    thud(k) {
+      if (!A) return; const t = A.currentTime, s = src(brown), lp = filt('lowpass', 220), o = A.createOscillator();
+      s.connect(lp); env(lp, t, 0.005, 0.25 + 0.5 * k, 0.35, [M]); s.start(t); s.stop(t + 0.5);
+      o.frequency.value = 52; env(o, t, 0.005, 0.15 + 0.35 * k, 0.5, [M]); o.start(t); o.stop(t + 0.6);
+    },
+    death() {
+      if (!A) return; const t = A.currentTime, s = src(white), hp = filt('highpass', 400);
+      s.connect(hp); env(hp, t, 0.01, 0.5, 1.6, [M]); s.start(t); s.stop(t + 1.8);
+    },
+    update(intf) {
+      if (!A) return; const t = A.currentTime;
+      drone.gain.setTargetAtTime(0.3 * intf, t, 0.3);
+      crack.gain.setTargetAtTime(intf > 0.05 ? intf * 0.07 * (Math.random() < 0.35 ? 1 : 0.15) : 0, t, 0.02);
+    },
+  };
+})();
+
+/* ---------- input ---------- */
+function press() {
+  sfx.init();
+  if (S.stage === 'standby') { S.stage = 'power'; S.tp = S.t; return true; }
+  if (S.stage === 'dead') { if (S.t - S.td > 1.8) { reset(); S.stage = 'power'; S.tp = S.t; } return true; }
+  return S.stage !== 'play';
+}
+wrap.addEventListener('pointerdown', e => {
+  e.preventDefault(); crt.focus();
+  try { wrap.setPointerCapture(e.pointerId); } catch (_) {}
+  if (press()) return;
+  const r = crt.getBoundingClientRect();
+  ptrs.set(e.pointerId, { x: e.clientX - r.left, y: e.clientY - r.top, x0: e.clientX, y0: e.clientY, t0: S.t, dist: 0 });
+});
+wrap.addEventListener('pointermove', e => {
+  const p = ptrs.get(e.pointerId); if (!p) return;
+  const r = crt.getBoundingClientRect();
+  p.x = e.clientX - r.left; p.y = e.clientY - r.top; p.dist = Math.max(p.dist, Math.hypot(e.clientX - p.x0, e.clientY - p.y0));
+});
+const lift = e => {
+  const p = ptrs.get(e.pointerId); if (!p) return;
+  ptrs.delete(e.pointerId);
+  if (e.type === 'pointerup' && S.t - p.t0 < 0.22 && p.dist < 14) ping();
+};
+wrap.addEventListener('pointerup', e => { sfx.init(); lift(e); }); wrap.addEventListener('pointercancel', lift);
+wrap.addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
+  if (e.repeat) return;
+  if (press()) return;
+  if (k === ' ' || k === 'enter') ping(); else keys.add(k);
+});
+addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
+addEventListener('blur', () => { keys.clear(); ptrs.clear(); });
+
+/* ---------- boot ---------- */
+function start(d) {
+  reset(d && d.seed, d && d.y ? d : null);
+  if (d && d.best) S.best = Math.max(S.best, d.best);
+  ro = new ResizeObserver(() => resize());
+  ro.observe(crt);
+  if (!initGL()) fallback(); else resize();
+  let last = performance.now();
+  const frame = now => {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    requestAnimationFrame(frame);
+    try { update(dt); draw(); } catch (e) { report(e.message); }
+    try { present(dt); } catch (e) { report(e.message); fallback(); }
+  };
+  requestAnimationFrame(frame);
+}
+window.claude?.hot?.snapshot?.(() => ({ seed, x: sub.x, y: sub.y, best: S.best, b: beasts.map(b => [b.seg[0].x, b.seg[0].y]) }));
+window.__dive = { S, sub, cam, C, ping, open, update, axis, fallback, get beasts() { return beasts; }, get pings() { return pings; }, keys, reset, place, newBeast };
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+}
+</script>
+</body>
+</html>
