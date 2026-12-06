@@ -33,7 +33,7 @@ const DEBUG = /[?&]debug/.test(location.search);
 const C = {
   view: 50,                 // meters across the shorter screen side
   subR: 1.1, acc: 7.5, drag: 1.5, vmax: 4.6, bumpV: 1.1,
-  ps: 42, range: 46, cd: 1.4, rays: 600, fade: 1.8, hold: 7,
+  ps: 42, range: 46, cd: 1.4, rays: 600, fade: 1.8, hold: 7, nzFar: 45,
   hearPing: 150, hearBump: 30, callSpeed: 55,
   hunt: 5.0, chase: 3.9, drift: 2.2, roam: 1.0, search: 2.0, rockK: 0.5,
   sense: 6, senseStill: 3.6, hearEngine: 13, loudV: 2.4, catchR: 2.0, searchT: 7, leash: 140, segN: 11, segGap: 1.25, jumpMin: 60,
@@ -240,15 +240,19 @@ function newGiant() {
 function stepGiant(c, dt) {
   const h = c.seg[0];
   if (c.flee) c.vy += (-7 - c.vy) * Math.min(1, dt * 0.8);
+  else if (c.shy || Math.hypot(h.x - sub.x, h.y - sub.y) < 20) { c.shy = true; c.vy += (-3.6 - c.vy) * Math.min(1, dt * 0.7); }
   let tx = axis(h.y) + c.side * Math.max(5, halfW(h.y) * 0.55) + Math.sin(S.t * 0.5 + c.ph) * 2;
   const dx = h.x - sub.x, dy = h.y - sub.y, d = Math.hypot(dx, dy);
   if (d < 9) tx += (dx >= 0 ? 1 : -1) * (9 - d) * 2;   // it gives the craft room
+  if (c.shy) tx += c.side * 3;
   h.x += (tx - h.x) * Math.min(1, dt * 0.6); h.y += c.vy * dt;
   for (let j = 1; j < c.seg.length; j++) {
     const a = c.seg[j - 1], s = c.seg[j], ex = s.x - a.x, ey = s.y - a.y, el = Math.hypot(ex, ey);
     if (el > 2.2) { s.x = a.x + ex / el * 2.2; s.y = a.y + ey / el * 2.2; }
   }
 }
+// a tear across the picture: short, and it says nothing about distance (the steady noise does that)
+function tear(v) { S.glitch = Math.max(S.glitch || 0, v); sfx.tear(v); }
 // phase 1: things that are not there
 function spawnGhost() {
   for (let k = 0; k < 40; k++) {
@@ -260,8 +264,7 @@ function ghostBlob() {
   for (let k = 0; k < 30; k++) {
     const a = Math.random() * TAU, r = 15 + Math.random() * 25, x = sub.x + Math.cos(a) * r, y = sub.y + Math.sin(a) * r;
     if (terrain(x, y) > 2 && los(sub.x, sub.y, x, y)) {
-      const vx = (Math.random() - 0.5) * 3, vy = (Math.random() - 0.5) * 3;
-      for (let q = 0; q < 5; q++) becho.push({ x: x + (Math.random() - 0.5) * 2, y: y + (Math.random() - 0.5) * 2, t: S.t + r / C.ps, vx, vy, k: 'h' });
+      for (let q = 0; q < 5; q++) becho.push({ x: x + (Math.random() - 0.5) * 2, y: y + (Math.random() - 0.5) * 2, t: S.t + r / C.ps, k: 'h' });
       sfx.becho(r / C.ps);
       return;
     }
@@ -349,7 +352,7 @@ function phaseStep() {
   if (S.phase === 1 && S.t >= S.oddT) {
     S.oddT = S.t + (7 + Math.random() * 9) * Math.max(0.45, 1.25 - S.dread);
     const r = Math.random();
-    if (r < 0.45) spawnGhost(); else if (r < 0.75) S.glitch = 0.4; else farCall(120 + Math.random() * 25, 0);
+    if (r < 0.45) spawnGhost(); else if (r < 0.75) tear(0.8); else farCall(120 + Math.random() * 25, 0);
   }
   if (S.phase === 2 && BT.n === 1 && beasts.length === 1 && sub.y < S.gy - 200) {   // a second one, coming up from below
     const b = newBeast(0, 0); if (place(b, 95, 120, true)) { b.mode = 'drift'; b.tx = sub.x; b.ty = sub.y; beasts.push(b); }
@@ -421,7 +424,7 @@ function rockfall() {
   const R = EV.rock;
   if (!R || R.on) return;
   R.on = true; S.met.add('rock');
-  sfx.rumble(Math.hypot(R.ax - sub.x, R.y - sub.y)); S.shake = Math.max(S.shake, 6); S.glitch = 0.5;
+  sfx.rumble(Math.hypot(R.ax - sub.x, R.y - sub.y)); S.shake = Math.max(S.shake, 6); tear(1);
   earQ.push({ x: R.ax, y: R.y, t: S.t + 0.3, lv: 1.6, r: 400 });
 }
 function sosStep() {
@@ -500,7 +503,7 @@ function reset(sd, at, force) {
   sub.y = at && at.y > 3 ? at.y : 3; sub.x = at && at.y > 3 ? at.x : axis(sub.y); sub.vx = sub.vy = 0;
   cam.x = sub.x; cam.y = sub.y;
   pings = []; becho = []; touches = []; beasts = []; pend = []; mimics = [];
-  things = []; nearC = []; giants = []; nextC = 30; giantAt = 60 + Math.random() * 30; ids = 0; crng = rng(seed + 7); log = []; B = null;
+  things = []; nearC = []; giants = []; nextC = 30; giantAt = 40 + Math.random() * 20; ids = 0; crng = rng(seed + 7); log = []; B = null;
   const sd2 = crng() < 0.5 ? -1 : 1;
   const wx = axis(SRC_Y) + sd2 * 4.5, slope = (floorY(wx + 2.5) - floorY(wx - 2.5)) / 5;
   SRCW = mkThing('wreck', wx, floorY(wx) - 1.9, Math.atan(slope) + sd2 * 0.1); SRCW.src = true; things.push(SRCW);
@@ -509,7 +512,7 @@ function reset(sd, at, force) {
   S.met = new Set(); S.newC = null; S.flow = 0;
   S.path = [[sub.x, sub.y]]; S.gi = -1;
   S.lis = 0; S.still = 0; S.hum = null; ear.fill(0); for (const r of hist) r.fill(0); earQ = []; pulses = [];
-  S.dread = 0; S.phase = 0; S.sigT = S.t + 3; S.mark = null; S.glitch = 0; S.oddT = 0;
+  S.dread = 0; S.phase = 0; S.sigT = S.t + 3; S.mark = null; S.glitch = 0; S.oddT = 0; S.pn = 0;
   S.got = S.carry = false; S.gy = 0; S.calm = 0; S.hold = 0; S.dh = 0; S.bT = 0; S.pulse = null; S.hintT = -99; S.end = null; S.onCraft = false;
   S.cd = 0; S.queued = false; S.maxD = sub.y; S.intf = 0;
   if (at && at.b) for (const [x, y] of at.b) beasts.push(newBeast(x, y));
@@ -678,7 +681,8 @@ function ping(free) {
     const i = (Math.random() * n) | 0, r = 3 + Math.random() * (C.range - 3);
     if (d[i] < 0 || r < d[i] - 0.5) clut.push(i, r);
   }
-  pings.push({ x: sub.x, y: sub.y, t0: S.t, d, n, clut, hitG: new Set() });
+  S.pn = (S.pn || 0) + 1;
+  pings.push({ x: sub.x, y: sub.y, t0: S.t, d, n, clut, hitG: new Set(), id: S.pn });
   if (EV.cur && S.flow > 0.2) {   // what drifts in the running water shows which way it runs
     const cu = EV.cur;
     for (let q = 0; q < 30; q++) {
@@ -758,7 +762,8 @@ function update(dt) {
     for (const b of beasts) b.seg.forEach((s, j) => {
       const r = segR(j), a = reach(s.x, s.y, r);
       if (a === null) return;
-      for (let q = -2; q <= 2; q++) { const aa = a + Math.PI + q * 0.42; becho.push({ x: s.x + Math.cos(aa) * r, y: s.y + Math.sin(aa) * r, t: S.t, k: 'b' }); }
+      const fr = j < 3, nq = fr ? 2 : 0;   // the front end strong, the length behind it one faint dot a segment
+      for (let q = -nq; q <= nq; q++) { const aa = a + Math.PI + q * 0.42; becho.push({ x: s.x + Math.cos(aa) * r, y: s.y + Math.sin(aa) * r, t: S.t, k: 'b', pid: p.id, bd: !fr }); }
       hit = true;
     });
     if (hit && !p.heardBeast) { p.heardBeast = true; sfx.becho(0); }
@@ -767,7 +772,8 @@ function update(dt) {
       c.seg.forEach((s, j) => {
         const r = gR(j), a = reach(s.x, s.y, r);
         if (a === null) return;
-        for (let q = -3; q <= 3; q++) { const aa = a + Math.PI + q * 0.3; becho.push({ x: s.x + Math.cos(aa) * r, y: s.y + Math.sin(aa) * r, t: S.t, k: 'g' }); }
+        const fr = j < 3, nq = fr ? 3 : 1;
+        for (let q = -nq; q <= nq; q++) { const aa = a + Math.PI + q * 0.3; becho.push({ x: s.x + Math.cos(aa) * r, y: s.y + Math.sin(aa) * r, t: S.t, k: 'g', pid: p.id, bd: !fr }); }
         any = true;
       });
       if (any && !p.hitG.has(c)) { p.hitG.add(c); hitThing(c); sfx.gecho(); }
@@ -782,16 +788,20 @@ function update(dt) {
   const kc = 1 - Math.exp(-3 * dt);
   cam.x += (sub.x - cam.x) * kc; cam.y += (sub.y + lead - cam.y) * kc;
   S.shake *= Math.exp(-8 * dt);
+  // the steady noise is distance and nothing else: it starts 45 m off and is full at 6 m
   let dmin = 1e9;
   for (const b of beasts) dmin = Math.min(dmin, Math.hypot(b.seg[0].x - sub.x, b.seg[0].y - sub.y));
-  S.glitch = (S.glitch || 0) * Math.exp(-5 * dt);
-  let target = Math.max(0, Math.min(1, (32 - dmin) / 26), S.glitch);
+  const near = d => Math.max(0, Math.min(1, (C.nzFar - d) / (C.nzFar - 6)));
+  S.glitch = (S.glitch || 0) * Math.exp(-7 * dt);
+  let target = near(dmin);
+  // the large slow thing makes the same noise, weaker; it comes in the quiet part, where the noise can be learned
+  for (const c of giants) for (const g of c.seg) target = Math.max(target, 0.6 * near(Math.hypot(g.x - sub.x, g.y - sub.y)));
   if (S.stage === 'dead') target = S.t - S.td < 0.9 ? 1 : S.t - S.td < 1.6 ? 0.55 : 0.3;
   if (S.stage === 'end') target = 0;
   S.intf += (target - S.intf) * (1 - Math.exp(-4 * dt));
   const life = C.range / C.ps + C.hold;
   pings = pings.filter(p => S.t - p.t0 < life);
-  becho = becho.filter(e => S.t - e.t < 4);
+  becho = becho.filter(e => e.pid ? S.pn - e.pid < 2 && S.t - e.t < C.hold + C.fade : S.t - e.t < 4);
   touches = touches.filter(e => S.t - e.t < 2);
   pulses = pulses.filter(e => S.t - e.t < 2);
   if (S.stage !== 'play') S.lis *= Math.exp(-dt / 0.2);
@@ -801,7 +811,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b10';
+const BUILD = 'b11';
 const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -873,7 +883,13 @@ function draw() {
     if (age < 0) continue;
     const px = X(e.x + (e.vx || 0) * age), py = Y(e.y + (e.vy || 0) * age);
     let b, s, j;
-    if (e.k === 'g') { b = Math.exp(-age / 1.6); s = dot * 1.5; j = 0; }        // big and calm
+    if (e.pid) {   // a creature's return: this ping's bright (and restless if it is the thing), the ping before's dim and still
+      const now = S.pn === e.pid, life = Math.min(1, (C.hold + C.fade - age) / C.fade);
+      if (!now && e.bd) continue;   // of the ping before, only where its front end was
+      b = (now ? 0.7 + 0.3 * Math.exp(-age / 0.5) : 0.48) * life * (e.bd ? 0.5 : 1);
+      s = dot * (e.k === 'g' ? (now ? 1.5 : 1.15) : (now ? 1.9 : 1.35)); j = now && e.k === 'b' ? 2 * k : 0;
+    }
+    else if (e.k === 'g') { b = Math.exp(-age / 1.6); s = dot * 1.5; j = 0; }        // big and calm
     else if (e.k === 'u') { b = 0.8 * Math.exp(-age / 1.1); s = dot; j = 0; }  // bubbles
     else { b = Math.exp(-age / 0.9); s = dot * 1.9; j = 2 * k; }                // restless
     g.fillStyle = `rgba(${INK},${b})`;
@@ -1183,7 +1199,7 @@ precision highp float;
 precision mediump float;
 #endif
 varying vec2 v;
-uniform sampler2D s;uniform vec2 res,tx;uniform float t,nz,pw,lines;
+uniform sampler2D s;uniform vec2 res,tx;uniform float t,nz,pw,lines,tr;
 float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
 void main(){
   vec2 u=v-.5;
@@ -1193,7 +1209,11 @@ void main(){
   vec2 w=c*.5+.5;
   float ln=floor(w.y*lines*.5);
   w.x+=(h(vec2(ln,floor(t*24.)))-.5)*.016*nz*nz+sin(w.y*36.+t*7.)*.0025*nz;
+  float tf=floor(t*30.),tb=step(.04,tr)*step(abs(w.y-h(vec2(tf,7.))),.012+.05*h(vec2(tf,3.))*tr);
+  tb=max(tb,step(.3,tr)*step(abs(w.y-h(vec2(tf,13.))),.008));
+  w.x+=tb*(h(vec2(tf,11.))-.5)*.3*tr;
   float L=texture2D(s,w).r*.9;
+  L+=tb*(h(w*res+fract(t))*.7+.15)*tr;
   float bl=0.;
   for(int i=0;i<12;i++){float a=float(i)*.5236;vec2 o=vec2(cos(a),sin(a))*tx;bl+=texture2D(s,w+o*2.).r+texture2D(s,w+o*5.5).r*.7;}
   L+=bl/20.4*1.25;
@@ -1261,7 +1281,12 @@ function fallback() {
   resize();
 }
 function present() {
-  if (!gl) { if (ctx2) ctx2.drawImage(scn, 0, 0); return; }
+  if (!gl) {
+    if (!ctx2) return;
+    ctx2.drawImage(scn, 0, 0);
+    if ((S.glitch || 0) > 0.04) { const hh = scn.height * (0.02 + 0.08 * Math.random() * S.glitch), y = Math.random() * (scn.height - hh); ctx2.drawImage(scn, 0, y, scn.width, hh, (Math.random() - 0.5) * scn.width * 0.3 * S.glitch, y, scn.width, hh); }
+    return;
+  }
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex.s);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, scn);
@@ -1270,7 +1295,7 @@ function present() {
   const U = n => gl.getUniformLocation(P.d, n);
   gl.uniform1i(U('s'), 0);
   gl.uniform2f(U('res'), GLW, GLH); gl.uniform2f(U('tx'), 1 / SW, 1 / SH);
-  gl.uniform1f(U('t'), S.t); gl.uniform1f(U('nz'), S.intf);
+  gl.uniform1f(U('t'), S.t); gl.uniform1f(U('nz'), S.intf); gl.uniform1f(U('tr'), S.glitch || 0);
   gl.uniform1f(U('pw'), S.stage === 'power' ? Math.min(1, (S.t - S.tp) / 0.75) : 1);
   gl.uniform1f(U('lines'), crt.clientHeight / 2.2);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -1411,6 +1436,10 @@ const sfx = (() => {
       lp.connect(M); lp.connect(wet);
       [0, 0.17, 0.34].forEach(dt => { const o = A.createOscillator(); o.frequency.value = 1480; env(o, t + dt, 0.004, v, 0.08, [lp]); o.start(t + dt); o.stop(t + dt + 0.15); });
     },
+    tear(v) {
+      if (!A) return; const t = A.currentTime, s = src(white), bp = filt('bandpass', 2400 + Math.random() * 1600, 0.9);
+      s.connect(bp); env(bp, t, 0.004, 0.16 * v, 0.18, [M]); s.start(t); s.stop(t + 0.3);
+    },
     rumble(d) {
       if (!A) return; const t = A.currentTime, s = src(brown, true), lp = filt('lowpass', 140);
       s.connect(lp); env(lp, t, 0.4, 0.9 * Math.max(0.25, 1 - d / 400), 2.6, [M, wet]); s.start(t); s.stop(t + 3.2);
@@ -1500,7 +1529,7 @@ function start(d) {
   requestAnimationFrame(frame);
 }
 window.claude?.hot?.snapshot?.(() => ({ seed, x: sub.x, y: sub.y, best: S.best, b: beasts.map(b => [b.seg[0].x, b.seg[0].y]) }));
-window.__dive = { S, sub, cam, C, ping, open, update, axis, fallback, get beasts() { return beasts; }, get pings() { return pings; }, get things() { return things; }, get giants() { return giants; }, get ids() { return ids; }, newGiant, spawnGhost, genThings, placeThing, KIND, take, drop, get SRCW() { return SRCW; }, nearC_dbg: () => nearC.map(c => c.kind + '@' + c.x.toFixed(1) + ',' + c.y.toFixed(1)).join(' '), get log() { return log; }, get B() { return B; }, finish, keys, reset, place, newBeast, ear, hist, earAdd, get past() { return past; }, forget() { past = []; try { localStorage.removeItem('simhae-past'); } catch (e) {} }, remember, thingName, get EV() { return EV; }, get TER() { return TER; }, get BTK() { return BTK; }, get BT() { return BT; }, TP, rockfall, wakeTrap, halfW, terrain };
+window.__dive = { S, sub, cam, C, ping, becho_dbg: () => becho, open, update, axis, fallback, get beasts() { return beasts; }, get pings() { return pings; }, get things() { return things; }, get giants() { return giants; }, get ids() { return ids; }, newGiant, spawnGhost, genThings, placeThing, KIND, take, drop, get SRCW() { return SRCW; }, nearC_dbg: () => nearC.map(c => c.kind + '@' + c.x.toFixed(1) + ',' + c.y.toFixed(1)).join(' '), get log() { return log; }, get B() { return B; }, finish, keys, reset, place, newBeast, ear, hist, earAdd, get past() { return past; }, forget() { past = []; try { localStorage.removeItem('simhae-past'); } catch (e) {} }, remember, thingName, get EV() { return EV; }, get TER() { return TER; }, get BTK() { return BTK; }, get BT() { return BT; }, TP, rockfall, wakeTrap, halfW, terrain };
 window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
 }
 </script>
