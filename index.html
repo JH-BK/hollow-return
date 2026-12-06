@@ -61,7 +61,7 @@ let N = mkNoise(1), seed = 1;
 const axis = y => 24 * N(y * 0.011, 7.3) + 9 * N(y * 0.037, 19.1);
 const halfW = y => (6 + 7 * (0.5 + 0.5 * N(y * 0.019, 51.7))) * (1 - Math.min(0.3, y / 2500)) + Math.max(0, 12 - y) * 0.6;
 // > 0 open water, < 0 rock. The sea surface (y < 0) reflects like rock.
-function open(x, y) {
+function terrain(x, y) {
   if (y < 0) return y;
   const dx = Math.abs(x - axis(y));
   let o = halfW(y) - dx + 3.0 * N(x * 0.12, y * 0.12) + 1.2 * N(x * 0.31 + 40.5, y * 0.31 + 3.3);
@@ -70,6 +70,16 @@ function open(x, y) {
   const pl = N(x * 0.17 + 300.3, y * 0.17 + 70.9);
   if (pl > 0.38) o -= (pl - 0.38) * 28;
   return Math.max(o, 3.2 - dx);
+}
+// things down there are solid as well, once they are near enough to matter
+function open(x, y) {
+  let o = terrain(x, y);
+  for (const c of nearC) {
+    if (Math.abs(x - c.x) > c.r + 2.5 || Math.abs(y - c.y) > c.r + 2.5) continue;
+    const d = sdThing(c, x, y);
+    if (d < o) o = d;
+  }
+  return o;
 }
 function grad(x, y) { const h = 0.15; return [(open(x + h, y) - open(x - h, y)) / (2 * h), (open(x, y + h) - open(x, y - h)) / (2 * h)]; }
 function cast(px, py, a, maxR) {
@@ -93,18 +103,167 @@ function los(ax, ay, bx, by) {
   return true;
 }
 
+/* ---------- things down there: identified by echo, logged by number ---------- */
+const KIND = {
+  vent: { name: '열수구', need: 2, r: 3.6, clr: 1.2, base: 3.6 },
+  pillars: { name: '기둥열', need: 2, r: 5.6, clr: 1.2, base: 3.4 },
+  frame: { name: '구조물', need: 3, r: 5, clr: 5.2 },
+  ring: { name: '고리', need: 3, r: 4.4, clr: 4.6 },
+  wreck: { name: '탐사정 잔해', need: 3, r: 4.2, clr: 1.4, base: 2.6, wall: true },
+  giant: { name: '대형 생물', need: 2, r: 5, clr: 0 },
+  ghost: { name: '식별 불가', need: 99, r: 1.8, clr: 2.4 },
+};
+const SRC_Y = 1000;   // where the signal comes from
+let things = [], nearC = [], giants = [], nextC = 30, giantAt = 70, ids = 0, crng = rng(1);
+function sdThing(c, x, y) {
+  const dx = x - c.x, dy = y - c.y, lx = dx * c.cs + dy * c.sn, ly = -dx * c.sn + dy * c.cs;
+  switch (c.kind) {
+    case 'vent': { const t = Math.max(-2.6, Math.min(2.6, ly)); return (Math.hypot(lx, ly - t) - (0.55 + (t + 2.6) * 0.18)) * 0.85; }
+    case 'pillars': {
+      let d = 1e9;
+      for (let i = 0; i < 4; i++) { const h = [4.5, 6, 3, 5][i], py = Math.max(2.8 - h, Math.min(2.8, ly)); d = Math.min(d, Math.hypot(lx - (i - 1.5) * 2.5, ly - py) - 0.5); }
+      return d;
+    }
+    case 'frame': {
+      if (ly > 1.5 && Math.abs(lx) < 1.3) return 0.6;   // a doorway in the lower edge
+      const bx = Math.abs(lx) - 4.2, by = Math.abs(ly) - 2.6;
+      return Math.abs(Math.hypot(Math.max(bx, 0), Math.max(by, 0)) + Math.min(Math.max(bx, by), 0)) - 0.35;
+    }
+    case 'ring': return Math.abs(Math.atan2(ly, lx)) < 0.42 ? 0.6 : Math.abs(Math.hypot(lx, ly) - 3.8) - 0.4;
+    case 'wreck': return (Math.abs(lx) * 2.4 + Math.abs(ly) * 3.6 - 8.64) / 4.33;   // a rhombus with our own craft's proportions
+    default: return Math.hypot(dx, dy) - c.r;
+  }
+}
+function mkThing(kind, x, y, rot) {
+  const K = KIND[kind];
+  return { kind, x, y, r: K.r, need: K.need, got: 0, id: 0, rot, cs: Math.cos(rot), sn: Math.sin(rot), solid: true, seen: -99, lab: -99, gone: 0 };
+}
+// clear of the dive line, and if it stands on something, set down on the floor below or against the wall beside
+function placeThing(kind, y0) {
+  const K = KIND[kind];
+  for (let k = 0; k < 150; k++) {
+    let y = y0 + (crng() - 0.5) * 30, rot = (crng() - 0.5) * (kind === 'wreck' ? 0.5 : 0.2);
+    const side = crng() < 0.5 ? -1 : 1;
+    let x = axis(y) + side * (K.r + 3.6 + crng() * (halfW(y) + 16));
+    if (terrain(x, y) < K.r * 0.5) continue;
+    if (K.base) {
+      let set = false;
+      for (let i = 0; i < 40 && !set; i++) { if (terrain(x, y + K.base) <= 0) set = true; else y += 0.5; }
+      if (!set && K.wall) {   // only a wreck may lie against a wall; a vent or a column sideways reads as a ledge
+        rot = -side * Math.PI / 2 + rot;
+        for (let i = 0; i < 40 && !set; i++) { if (terrain(x + side * K.base, y) <= 0) set = true; else x += side * 0.5; }
+      }
+      if (!set) continue;
+    }
+    const c = mkThing(kind, x, y, rot);
+    let ok = terrain(x, y) > K.clr && Math.abs(x - axis(y)) > 3.6;
+    for (let a = 0; ok && a < 8; a++) {   // nothing of it may sit across the guaranteed corridor
+      const px = x + Math.cos(a / 8 * TAU) * K.r, py = y + Math.sin(a / 8 * TAU) * K.r;
+      if (Math.abs(px - axis(py)) < 3.4 && sdThing(c, px, py) < 0.5) ok = false;
+    }
+    if (ok) { things.push(c); return true; }
+  }
+  return false;
+}
+function genThings() {
+  while (nextC < sub.y + 130) {
+    const y0 = nextC, set = y0 < 120 ? ['vent', 'vent', 'pillars'] : y0 < 300 ? ['pillars', 'frame', 'ring', 'vent'] : ['frame', 'ring', 'wreck', 'wreck'];
+    nextC += 50 + crng() * 30;
+    placeThing(set[(crng() * set.length) | 0], y0) || placeThing('vent', y0);
+  }
+  if (things.length > 40) things = things.filter(c => c.y > sub.y - 250);
+  nearC = things.filter(c => c.solid && Math.abs(c.y - sub.y) < 75);
+}
+function hitThing(c) {
+  c.seen = S.t;
+  if (c.kind === 'ghost') { if (c.solid) { if (!c.gone) c.gone = S.t + 0.7; } else c.lab = S.t; return; }
+  if (c.id) return;
+  if (++c.got >= c.need) { c.id = ++ids; c.lab = S.t; sfx.chime(); } else sfx.blip();
+}
+// something large and slow that passes by, early on
+const gR = j => 2.6 * (1 - j / 14) + 0.7;
+function newGiant() {
+  const side = Math.random() < 0.5 ? -1 : 1, y = sub.y + 48, x = axis(y) + side * Math.max(5, halfW(y) * 0.55), seg = [];
+  for (let i = 0; i < 14; i++) seg.push({ x, y: y + i * 2.2 });
+  giants.push({ kind: 'giant', seg, side, vy: -1.4, need: 2, got: 0, id: 0, seen: -99, lab: -99, flee: false, ph: Math.random() * TAU, r: 5 });
+}
+function stepGiant(c, dt) {
+  const h = c.seg[0];
+  if (c.flee) c.vy += (-7 - c.vy) * Math.min(1, dt * 0.8);
+  let tx = axis(h.y) + c.side * Math.max(5, halfW(h.y) * 0.55) + Math.sin(S.t * 0.5 + c.ph) * 2;
+  const dx = h.x - sub.x, dy = h.y - sub.y, d = Math.hypot(dx, dy);
+  if (d < 9) tx += (dx >= 0 ? 1 : -1) * (9 - d) * 2;   // it gives the craft room
+  h.x += (tx - h.x) * Math.min(1, dt * 0.6); h.y += c.vy * dt;
+  for (let j = 1; j < c.seg.length; j++) {
+    const a = c.seg[j - 1], s = c.seg[j], ex = s.x - a.x, ey = s.y - a.y, el = Math.hypot(ex, ey);
+    if (el > 2.2) { s.x = a.x + ex / el * 2.2; s.y = a.y + ey / el * 2.2; }
+  }
+}
+// phase 1: things that are not there
+function spawnGhost() {
+  for (let k = 0; k < 40; k++) {
+    const y = sub.y + 20 + Math.random() * 22, x = axis(y) + (Math.random() * 2 - 1) * (halfW(y) + 10);
+    if (terrain(x, y) > 3 && Math.hypot(x - sub.x, y - sub.y) > 18) { things.push(mkThing('ghost', x, y, 0)); return; }
+  }
+}
+function ghostBlob() {
+  for (let k = 0; k < 30; k++) {
+    const a = Math.random() * TAU, r = 15 + Math.random() * 25, x = sub.x + Math.cos(a) * r, y = sub.y + Math.sin(a) * r;
+    if (terrain(x, y) > 2 && los(sub.x, sub.y, x, y)) {
+      const vx = (Math.random() - 0.5) * 3, vy = (Math.random() - 0.5) * 3;
+      for (let q = 0; q < 5; q++) becho.push({ x: x + (Math.random() - 0.5) * 2, y: y + (Math.random() - 0.5) * 2, t: S.t + r / C.ps, vx, vy, k: 'h' });
+      sfx.becho(r / C.ps);
+      return;
+    }
+  }
+}
+// exploration turns into dread: depth and every logged contact push it on, and it never goes back
+function phaseStep() {
+  S.dread = Math.max(S.dread, sub.y / 600 + ids * 0.06);
+  const ph = S.dread >= 0.6 ? 2 : S.dread >= 0.3 ? 1 : 0;
+  if (ph > S.phase) {
+    S.phase = ph;
+    if (ph === 1) { for (const c of giants) c.flee = true; S.oddT = S.t + 6; sfx.call(125, 1.2); }
+    if (ph === 2) { S.sigT = 1e9; S.p2y = sub.y; }
+  }
+  if (S.phase < 2 && S.t >= S.sigT) {
+    const sx = axis(SRC_Y), d = Math.hypot(sx - sub.x, SRC_Y - sub.y);
+    sfx.signal(d, S.phase === 1); S.mark = { a: Math.atan2(SRC_Y - sub.y, sx - sub.x), t: S.t };
+    S.sigT = S.t + (S.phase === 0 ? 6.5 + Math.random() * 1.5 : 2.5 + Math.random() * 9);
+  }
+  if (S.phase === 0 && sub.y > giantAt) { giantAt += 140 + Math.random() * 60; newGiant(); }
+  if (S.phase === 1 && S.t >= S.oddT) {
+    S.oddT = S.t + 7 + Math.random() * 9;
+    const r = Math.random();
+    if (r < 0.45) spawnGhost(); else if (r < 0.75) S.glitch = 0.4; else sfx.call(120 + Math.random() * 25, 0);
+  }
+  if (S.phase === 2) {
+    if (beasts.length === 0) { const b = newBeast(0, 0); if (place(b, 95, 120, true)) beasts.push(b); }
+    if (beasts.length === 1 && sub.y > S.p2y + 260) { const b = newBeast(0, 0); if (place(b, 95, 120, true)) beasts.push(b); }
+  }
+  // it answers a ping with the same ping, from where it is
+  for (const m of mimics) if (S.t >= m.t) {
+    m.done = true;
+    const h = m.b.seg[0], d = Math.hypot(h.x - sub.x, h.y - sub.y);
+    sfx.mimic(d); S.mark = { a: Math.atan2(h.y - sub.y, h.x - sub.x), t: S.t };
+  }
+  mimics = mimics.filter(m => !m.done);
+}
+
 /* ---------- state ---------- */
 const S = { stage: 'standby', t: 0, dt: 0.016, tp: 0, td: 0, cd: 0, bcd: 0, shake: 0, intf: 0, maxD: 0, best: 0, moved: false, pinged: false, auto: 0, k: 1, ppm: 10, sx: 0, sy: 0 };
 const sub = { x: 0, y: 3, vx: 0, vy: 0 };
 const cam = { x: 0, y: 0 };
-let pings = [], becho = [], contacts = [], beasts = [];
-try { S.best = +localStorage.getItem('simhae-best') || 0; } catch (e) {}
+let pings = [], becho = [], touches = [], beasts = [], pend = [], mimics = [];
+try { S.best = +localStorage.getItem('simhae-best') || 0; S.bestC = +localStorage.getItem('simhae-best-c') || 0; } catch (e) {}
 
 function reset(sd, at) {
   seed = sd || (Math.random() * 1e9) | 0; N = mkNoise(seed);
   sub.y = at && at.y > 3 ? at.y : 3; sub.x = at && at.y > 3 ? at.x : axis(sub.y); sub.vx = sub.vy = 0;
   cam.x = sub.x; cam.y = sub.y;
-  pings = []; becho = []; contacts = []; beasts = [];
+  pings = []; becho = []; touches = []; beasts = []; pend = []; mimics = [];
+  things = []; nearC = []; giants = []; nextC = 30; giantAt = 60 + Math.random() * 30; ids = 0; crng = rng(seed + 7);
+  S.dread = 0; S.phase = 0; S.sigT = S.t + 3; S.mark = null; S.glitch = 0; S.oddT = 0; S.p2y = 0;
   S.cd = 0; S.queued = false; S.maxD = sub.y; S.intf = 0;
   if (at && at.b) for (const [x, y] of at.b) beasts.push(newBeast(x, y));
 }
@@ -135,7 +294,7 @@ function hear(x, y, rad, loud) {
     const e = d * 0.06;
     b.tx = x + (Math.random() * 2 - 1) * e; b.ty = y + (Math.random() * 2 - 1) * e;
     if (b.mode !== 'chase') b.mode = 'hunt';
-    sfx.call(d, d / C.callSpeed + 0.4);
+    if (loud) mimics.push({ t: S.t + d / C.callSpeed + 0.6, b }); else sfx.call(d, d / C.callSpeed + 0.4);
   }
 }
 function stepBeast(b, dt) {
@@ -216,7 +375,7 @@ function bump(v, nx, ny) {
   S.shake = Math.max(S.shake, 3 + 7 * k);
   for (let i = -6; i <= 6; i++) {
     const a = a0 + i * 0.13, d = cast(sub.x, sub.y, a, 3.5);
-    if (d > 0) contacts.push({ x: sub.x + Math.cos(a) * d, y: sub.y + Math.sin(a) * d, t: S.t });
+    if (d > 0) touches.push({ x: sub.x + Math.cos(a) * d, y: sub.y + Math.sin(a) * d, t: S.t });
   }
 }
 function ping(free) {
@@ -230,7 +389,22 @@ function ping(free) {
     const i = (Math.random() * n) | 0, r = 3 + Math.random() * (C.range - 3);
     if (d[i] < 0 || r < d[i] - 0.5) clut.push(i, r);
   }
-  pings.push({ x: sub.x, y: sub.y, t0: S.t, d, n, clut });
+  pings.push({ x: sub.x, y: sub.y, t0: S.t, d, n, clut, hitG: new Set() });
+  for (const c of nearC) {
+    let m = 0, dm = 1e9;
+    for (let i = 0; i < n; i++) {
+      const di = d[i];
+      if (di < 0) continue;
+      const a = i / n * TAU;
+      if (sdThing(c, sub.x + Math.cos(a) * di, sub.y + Math.sin(a) * di) < 0.2) { m++; if (di < dm) dm = di; }
+    }
+    if (m >= 2) pend.push({ c, t: S.t + dm / C.ps });
+  }
+  for (const c of things) {
+    const dc = Math.hypot(c.x - sub.x, c.y - sub.y);
+    if (c.kind === 'ghost' && !c.solid && !c.asked && dc < C.range) { c.asked = true; pend.push({ c, t: S.t + dc / C.ps }); }
+  }
+  if (S.phase === 1 && !free && Math.random() < 0.35) ghostBlob();
   if (!free) S.cd = C.cd;
   if (!free) { S.pinged = true; hear(sub.x, sub.y, C.hearPing, true); }
   sfx.ping();
@@ -238,8 +412,8 @@ function ping(free) {
 }
 function die() {
   S.stage = 'dead'; S.td = S.t;
-  S.best = Math.max(S.best, S.maxD);
-  try { localStorage.setItem('simhae-best', String(Math.floor(S.best))); } catch (e) {}
+  S.best = Math.max(S.best, S.maxD); S.bestC = Math.max(S.bestC || 0, ids);
+  try { localStorage.setItem('simhae-best', String(Math.floor(S.best))); localStorage.setItem('simhae-best-c', String(S.bestC)); } catch (e) {}
   sfx.death();
 }
 
@@ -251,9 +425,14 @@ function update(dt) {
     if (S.auto && S.t >= S.auto) { S.auto = 0; ping(true); }
     S.cd = Math.max(0, S.cd - dt); S.bcd -= dt;
     if (S.queued && S.cd <= 0) ping();
+    genThings();
     stepSub(dt);
-    if (beasts.length === 0 && sub.y > 40) { const b = newBeast(0, 0); if (place(b, 95, 120, true)) beasts.push(b); }
-    if (beasts.length === 1 && sub.y > 320) { const b = newBeast(0, 0); if (place(b, 95, 120, true)) beasts.push(b); }
+    for (const q of pend) if (S.t >= q.t) { q.done = true; hitThing(q.c); }
+    pend = pend.filter(q => !q.done);
+    for (const c of things) if (c.gone && c.solid && S.t > c.gone) c.solid = false;
+    phaseStep();
+    for (const c of giants) stepGiant(c, dt);
+    giants = giants.filter(c => Math.abs(c.seg[0].x - sub.x) < 100 && c.seg[0].y > sub.y - 140);
     for (const b of beasts) stepBeast(b, dt);
     S.maxD = Math.max(S.maxD, sub.y);
   }
@@ -261,16 +440,36 @@ function update(dt) {
   for (const p of pings) {
     const R0 = (S.t - dt - p.t0) * C.ps, R1 = (S.t - p.t0) * C.ps;
     if (R0 > C.range) continue;
+    // returns the bearing when this frame's wavefront reaches a circle the ping can see, else null
+    const reach = (x, y, r) => {
+      const dx = x - p.x, dy = y - p.y, dn = Math.hypot(dx, dy) - r;
+      if (dn <= Math.max(0, R0) || dn > R1 || dn > C.range) return null;
+      const a = Math.atan2(dy, dx), w = p.d[((Math.round(a / TAU * p.n) % p.n) + p.n) % p.n];
+      return w >= 0 && w < dn ? null : a;
+    };
     let hit = false;
     for (const b of beasts) b.seg.forEach((s, j) => {
-      const r = segR(j), dx = s.x - p.x, dy = s.y - p.y, dn = Math.hypot(dx, dy) - r;
-      if (dn <= Math.max(0, R0) || dn > R1 || dn > C.range) return;
-      const a = Math.atan2(dy, dx), i = ((Math.round(a / TAU * p.n) % p.n) + p.n) % p.n, w = p.d[i];
-      if (w >= 0 && w < dn) return;
-      for (let q = -2; q <= 2; q++) { const aa = a + Math.PI + q * 0.42; becho.push({ x: s.x + Math.cos(aa) * r, y: s.y + Math.sin(aa) * r, t: S.t }); }
+      const r = segR(j), a = reach(s.x, s.y, r);
+      if (a === null) return;
+      for (let q = -2; q <= 2; q++) { const aa = a + Math.PI + q * 0.42; becho.push({ x: s.x + Math.cos(aa) * r, y: s.y + Math.sin(aa) * r, t: S.t, k: 'b' }); }
       hit = true;
     });
-    if (hit && !p.heardBeast) { p.heardBeast = true; sfx.becho(); }
+    if (hit && !p.heardBeast) { p.heardBeast = true; sfx.becho(0); }
+    for (const c of giants) {
+      let any = false;
+      c.seg.forEach((s, j) => {
+        const r = gR(j), a = reach(s.x, s.y, r);
+        if (a === null) return;
+        for (let q = -3; q <= 3; q++) { const aa = a + Math.PI + q * 0.3; becho.push({ x: s.x + Math.cos(aa) * r, y: s.y + Math.sin(aa) * r, t: S.t, k: 'g' }); }
+        any = true;
+      });
+      if (any && !p.hitG.has(c)) { p.hitG.add(c); hitThing(c); sfx.gecho(); }
+    }
+    for (const c of nearC) if (c.kind === 'vent') {
+      const tx = c.x + 3.2 * c.sn, ty = c.y - 3.2 * c.cs;
+      if (reach(tx, ty, 0.5) === null) continue;
+      for (let q = 0; q < 18; q++) { const h = Math.random() * 7; becho.push({ x: tx + (Math.random() - 0.5) * (0.6 + h * 0.35), y: ty - h, t: S.t, vx: (Math.random() - 0.5) * 0.3, vy: -0.5 - Math.random() * 0.6, k: 'u' }); }
+    }
   }
   const lead = Math.min(SW, SH) / S.ppm * 0.1;
   const kc = 1 - Math.exp(-3 * dt);
@@ -278,20 +477,21 @@ function update(dt) {
   S.shake *= Math.exp(-8 * dt);
   let dmin = 1e9;
   for (const b of beasts) dmin = Math.min(dmin, Math.hypot(b.seg[0].x - sub.x, b.seg[0].y - sub.y));
-  let target = Math.max(0, Math.min(1, (32 - dmin) / 26));
+  S.glitch = (S.glitch || 0) * Math.exp(-5 * dt);
+  let target = Math.max(0, Math.min(1, (32 - dmin) / 26), S.glitch);
   if (S.stage === 'dead') target = S.t - S.td < 0.9 ? 1 : S.t - S.td < 1.6 ? 0.55 : 0.3;
   S.intf += (target - S.intf) * (1 - Math.exp(-4 * dt));
   const life = C.range / C.ps + C.hold;
   pings = pings.filter(p => S.t - p.t0 < life);
-  becho = becho.filter(e => S.t - e.t < 3);
-  contacts = contacts.filter(e => S.t - e.t < 2);
-  sfx.update(S.intf);
+  becho = becho.filter(e => S.t - e.t < 4);
+  touches = touches.filter(e => S.t - e.t < 2);
+  sfx.update(S.intf, S.phase, S.dread);
 }
 
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b3';
+const BUILD = 'b4';
 const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -359,15 +559,67 @@ function draw() {
     }
   }
   for (const e of lost ? [] : becho) {
-    const age = S.t - e.t, b = Math.exp(-age / 0.9), s = dot * 1.9;
+    const age = S.t - e.t;
+    if (age < 0) continue;
+    const px = X(e.x + (e.vx || 0) * age), py = Y(e.y + (e.vy || 0) * age);
+    let b, s, j;
+    if (e.k === 'g') { b = Math.exp(-age / 1.6); s = dot * 1.5; j = 0; }        // big and calm
+    else if (e.k === 'u') { b = 0.8 * Math.exp(-age / 1.1); s = dot; j = 0; }  // bubbles
+    else { b = Math.exp(-age / 0.9); s = dot * 1.9; j = 2 * k; }                // restless
     g.fillStyle = `rgba(${INK},${b})`;
-    g.fillRect(X(e.x) - s / 2 + (Math.random() - 0.5) * 2 * k, Y(e.y) - s / 2 + (Math.random() - 0.5) * 2 * k, s, s);
+    g.fillRect(px - s / 2 + (Math.random() - 0.5) * j, py - s / 2 + (Math.random() - 0.5) * j, s, s);
   }
-  for (const e of contacts) { const b = Math.exp(-(S.t - e.t) / 0.5); g.fillStyle = `rgba(${INK},${b})`; g.fillRect(X(e.x) - dot / 2, Y(e.y) - dot / 2, dot, dot); }
-  if (S.stage !== 'dead') craft(k);
+  if (!lost) marks(X, Y, k, ppm);
+  for (const e of touches) { const b = Math.exp(-(S.t - e.t) / 0.5); g.fillStyle = `rgba(${INK},${b})`; g.fillRect(X(e.x) - dot / 2, Y(e.y) - dot / 2, dot, dot); }
+  if (S.stage !== 'dead') { craft(k); bearing(W, H, k); }
   tape(W, H, k, ppm, Y, oy);
+  counter(k);
   if (S.stage === 'play' && !(S.pinged && S.moved) && S.t - S.tp < 25) hint(W, H, k);
   if (S.stage === 'dead') dead(W, H, k);
+}
+// brackets on what a ping touched, its number once it is identified, a faint pip after that
+function marks(X, Y, k, ppm) {
+  g.lineWidth = Math.max(1, k);
+  for (const c of things.concat(giants)) {
+    const cx = c.seg ? c.seg[3].x : c.x, cy = c.seg ? c.seg[3].y : c.y, x = X(cx), y = Y(cy);
+    if (x < -80 || y < -80 || x > SW + 80 || y > SH + 80) continue;
+    const since = S.t - c.seen, lab = S.t - c.lab;
+    if (c.id && !c.seg && since > 3 && lab > 5) { g.fillStyle = `rgba(${INK},0.22)`; g.fillRect(x - 1.5 * k, y - 1.5 * k, 3 * k, 3 * k); continue; }
+    let a = Math.max(since < 3 ? 1 - since / 3 : 0, lab < 5 ? 1 - lab / 5 : 0);
+    if (a <= 0) continue;
+    if (c.kind === 'ghost' && !c.solid) a *= Math.random() < 0.3 ? 0.2 : 1;
+    const s = (c.r * (c.seg ? 1 : 0.85) + 1.2) * ppm, e = Math.min(10 * k, s * 0.35);
+    g.strokeStyle = `rgba(${INK},${a * 0.8})`;
+    g.beginPath();
+    for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { g.moveTo(x + sx * s, y + sy * (s - e)); g.lineTo(x + sx * s, y + sy * s); g.lineTo(x + sx * (s - e), y + sy * s); }
+    g.stroke();
+    g.fillStyle = `rgba(${INK},${a * 0.85})`; g.font = `${Math.round(13 * k)}px ${KOR}`; g.textAlign = 'left'; g.textBaseline = 'bottom';
+    const txt = c.id ? '접촉 ' + String(c.id).padStart(2, '0') + ' · ' + KIND[c.kind].name : c.kind === 'ghost' ? (c.solid ? '?' : KIND.ghost.name) : '';
+    const lx = Math.max(40 * k, Math.min(x - s, SW - 52 * k - g.measureText(txt).width));
+    if (txt) g.fillText(txt, lx, y - s - 4 * k);
+    else for (let i = 0; i < c.need; i++) { const px = x - s + i * 7 * k, py = y - s - 9 * k; if (i < c.got) g.fillRect(px, py, 4 * k, 4 * k); else g.strokeRect(px, py, 4 * k, 4 * k); }
+  }
+}
+// where the last signal came from, at the edge of the glass
+function bearing(W, H, k) {
+  if (!S.mark) return;
+  const age = S.t - S.mark.t;
+  if (age > 2.5) return;
+  const a = S.mark.a, dx = Math.cos(a), dy = Math.sin(a), ins = 46 * k;
+  const tx = dx > 0 ? (W - ins - 34 * k - S.sx) / dx : dx < 0 ? (ins - S.sx) / dx : 1e9;
+  const ty = dy > 0 ? (H - ins - S.sy) / dy : dy < 0 ? (ins - S.sy) / dy : 1e9;
+  const t = Math.max(0, Math.min(tx, ty)), al = Math.exp(-age / 0.9);
+  g.save(); g.translate(S.sx + dx * t, S.sy + dy * t); g.rotate(a);
+  g.fillStyle = `rgba(${INK},${al})`;
+  g.beginPath(); g.moveTo(12 * k, 0); g.lineTo(-5 * k, -8 * k); g.lineTo(-5 * k, 8 * k); g.closePath(); g.fill();
+  g.strokeStyle = `rgba(${INK},${al * 0.5})`; g.lineWidth = Math.max(1, 1.3 * k);
+  for (let i = 1; i <= 2; i++) { g.beginPath(); g.arc(-10 * k - i * 6 * k, 0, 6 * k + i * 5 * k, -0.7, 0.7); g.stroke(); }
+  g.restore();
+}
+function counter(k) {
+  if (S.stage === 'standby') return;
+  g.fillStyle = `rgba(${INK},0.55)`; g.font = `${Math.round(15 * k)}px ${KOR}`; g.textAlign = 'left'; g.textBaseline = 'top';
+  g.fillText('접촉 ' + String(ids).padStart(2, '0'), 42 * k, 40 * k);
 }
 function craft(k) {
   const x = S.sx, y = S.sy, r = 4.5 * k;
@@ -420,9 +672,9 @@ function dead(W, H, k) {
   if (a <= 0) return;
   g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillStyle = `rgba(${INK},${a})`; g.font = `700 ${Math.round(30 * k)}px ${KOR}`; g.fillText('신호 끊김', W / 2, H / 2 - 40 * k);
-  g.font = `${Math.round(30 * k)}px ${FIG}`; g.fillText(pad(S.maxD) + ' m', W / 2, H / 2 + 6 * k);
+  g.font = `${Math.round(22 * k)}px ${KOR}`; g.fillText(pad(S.maxD) + ' m · 접촉 ' + String(ids).padStart(2, '0'), W / 2, H / 2 + 6 * k);
   g.fillStyle = `rgba(${INK},${a * 0.5})`; g.font = `${Math.round(14 * k)}px ${KOR}`;
-  g.fillText('기록 ' + pad(S.best) + ' m', W / 2, H / 2 + 36 * k);
+  g.fillText('기록 ' + pad(S.best) + ' m · 접촉 ' + String(S.bestC || 0).padStart(2, '0'), W / 2, H / 2 + 38 * k);
   if (S.t - S.td > 1.8 && (S.t * 1.6) % 1 < 0.6) { g.fillStyle = `rgba(${INK},0.7)`; g.fillText('탭하여 다시', W / 2, H / 2 + 86 * k); }
 }
 function standby(W, H, k) {
@@ -440,6 +692,7 @@ function debugField(X, Y, W, H, ppm) {
   for (let wy = Math.floor(y0); wy < y0 + H / ppm; wy += st) for (let wx = Math.floor(x0); wx < x0 + W / ppm; wx += st) if (open(wx, wy) < 0) g.fillRect(X(wx), Y(wy), 2, 2);
   g.strokeStyle = 'rgba(255,255,255,0.6)';
   for (const b of beasts) b.seg.forEach((s, j) => { g.beginPath(); g.arc(X(s.x), Y(s.y), segR(j) * ppm, 0, TAU); g.stroke(); });
+  for (const c of giants) c.seg.forEach((s, j) => { g.beginPath(); g.arc(X(s.x), Y(s.y), gR(j) * ppm, 0, TAU); g.stroke(); });
 }
 
 /* ---------- glass: bloom, curvature, scanlines (one pass, the scene canvas is the only texture) ---------- */
@@ -550,13 +803,13 @@ function diag(dt) {
   if (location.hash !== '#diag') { if (diagBox.textContent) diagBox.textContent = ''; return; }
   dAcc += dt; dN++;
   if (dAcc < 0.5) return;
-  diagBox.textContent = [BUILD + ' ' + (gl ? 'webgl' : '2d'), glInfo, 'scene ' + SW + 'x' + SH + '  glass ' + GLW + 'x' + GLH, 'fps ' + (dN / dAcc).toFixed(0) + '  stage ' + S.stage + '  t ' + S.t.toFixed(1), 'pings ' + pings.length + '  depth ' + sub.y.toFixed(1) + '  sound ' + sfx.state()].join('\n');
+  diagBox.textContent = [BUILD + ' ' + (gl ? 'webgl' : '2d'), glInfo, 'scene ' + SW + 'x' + SH + '  glass ' + GLW + 'x' + GLH, 'fps ' + (dN / dAcc).toFixed(0) + '  stage ' + S.stage + '  t ' + S.t.toFixed(1), 'pings ' + pings.length + '  depth ' + sub.y.toFixed(1) + '  sound ' + sfx.state(), 'phase ' + S.phase + '  dread ' + (S.dread || 0).toFixed(2) + '  contacts ' + ids + '  things ' + nearC.length].join('\n');
   dAcc = 0; dN = 0;
 }
 
 /* ---------- sound ---------- */
 const sfx = (() => {
-  let A = null, M, wet, drone, crack, white, brown;
+  let A = null, M, wet, drone, crack, white, brown, pad, padO = [];
   const env = (node, t, a, peak, dec, out) => {
     const gn = A.createGain(); gn.gain.setValueAtTime(0.0001, t);
     gn.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t + a); gn.gain.exponentialRampToValueAtTime(0.0001, t + a + dec);
@@ -591,6 +844,11 @@ const sfx = (() => {
       dlp.connect(drone); drone.connect(M);
       crack = A.createGain(); crack.gain.value = 0;
       const cs = src(white, true), cb = filt('bandpass', 2600, 0.8); cs.connect(cb); cb.connect(crack); crack.connect(M); cs.start();
+      // a quiet open fifth while it is still wonder; it goes flat with dread, and is gone in the hunt
+      pad = A.createGain(); pad.gain.value = 0;
+      const plp = filt('lowpass', 700);
+      for (const f of [110, 164.8, 220.4]) { const o = A.createOscillator(); o.type = 'triangle'; o.frequency.value = f; o.connect(plp); o.start(); padO.push(o); }
+      plp.connect(pad); pad.connect(M); pad.connect(wet);
     },
     ping() {
       if (!A) return; const t = A.currentTime, o = A.createOscillator();
@@ -605,8 +863,8 @@ const sfx = (() => {
       if (!A) return; const t = A.currentTime, s = src(white), bp = filt('bandpass', 1800, 4);
       s.connect(bp); env(bp, t, 0.002, 0.12, 0.05, [M]); s.start(t); s.stop(t + 0.1);
     },
-    becho() {
-      if (!A) return; const t = A.currentTime;
+    becho(delay) {
+      if (!A) return; const t = A.currentTime + (delay || 0);
       for (const f of [231, 246]) { const o = A.createOscillator(); o.type = 'triangle'; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * 0.82, t + 0.9); env(o, t, 0.01, 0.09, 0.9, [M, wet]); o.start(t); o.stop(t + 1.1); }
     },
     call(d, delay) {
@@ -618,6 +876,37 @@ const sfx = (() => {
       env(mod, t, 0.35, 0.45 * Math.max(0.05, 1 - d / 170) ** 1.5, 2.5, [M, wet]);
       o.start(t); trem.start(t); o.stop(t + 3.2); trem.stop(t + 3.2);
     },
+    gecho() {
+      if (!A) return; const t = A.currentTime, o = A.createOscillator(), lp = filt('lowpass', 500);
+      o.type = 'triangle'; o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(118, t + 1.8);
+      o.connect(lp); env(lp, t, 0.25, 0.12, 1.8, [M, wet]); o.start(t); o.stop(t + 2.2);
+    },
+    blip() {
+      if (!A) return; const t = A.currentTime, o = A.createOscillator();
+      o.frequency.value = 1580; env(o, t, 0.003, 0.05, 0.06, [M]); o.start(t); o.stop(t + 0.1);
+    },
+    chime() {
+      if (!A) return; const t = A.currentTime;
+      [[660, 0], [990, 0.12]].forEach(([f, dt]) => { const o = A.createOscillator(); o.frequency.value = f; env(o, t + dt, 0.006, 0.09, 0.7, [M, wet]); o.start(t + dt); o.stop(t + dt + 0.8); });
+    },
+    // the signal from below: two clean pips, quieter the farther it is
+    signal(d, odd) {
+      if (!A) return; const t = A.currentTime, v = 0.05 + 0.12 * Math.max(0, 1 - d / 1100), lp = filt('lowpass', 900 + 1600 * Math.max(0, 1 - d / 1100));
+      lp.connect(M); lp.connect(wet);
+      [0, 0.2].forEach((dt, i) => {
+        const o = A.createOscillator(); o.type = 'square';
+        o.frequency.value = (i ? 932 : 880) * (odd ? 1 - Math.random() * 0.06 : 1);
+        env(o, t + dt, 0.004, v * 0.5, odd && i ? 0.5 : 0.12, [lp]); o.start(t + dt); o.stop(t + dt + 0.7);
+      });
+    },
+    // our own ping, sung back a little wrong
+    mimic(d) {
+      if (!A) return; const t = A.currentTime, o = A.createOscillator(), vib = A.createOscillator(), vg = A.createGain(), lp = filt('lowpass', Math.max(500, 2200 - d * 10));
+      o.frequency.setValueAtTime(1215, t); o.frequency.exponentialRampToValueAtTime(980, t + 1.4);
+      vib.frequency.value = 5.3; vg.gain.value = 9; vib.connect(vg); vg.connect(o.frequency);
+      o.connect(lp); env(lp, t, 0.03, 0.22 * Math.max(0.12, 1 - d / 170), 1.6, [M, wet]);
+      o.start(t); vib.start(t); o.stop(t + 1.9); vib.stop(t + 1.9);
+    },
     thud(k) {
       if (!A) return; const t = A.currentTime, s = src(brown), lp = filt('lowpass', 220), o = A.createOscillator();
       s.connect(lp); env(lp, t, 0.005, 0.25 + 0.5 * k, 0.35, [M]); s.start(t); s.stop(t + 0.5);
@@ -628,8 +917,11 @@ const sfx = (() => {
       s.connect(hp); env(hp, t, 0.01, 0.5, 1.6, [M]); s.start(t); s.stop(t + 1.8);
     },
     state() { return A ? A.state : 'off'; },
-    update(intf) {
+    update(intf, phase, dread) {
       if (!A) return; const t = A.currentTime;
+      pad.gain.setTargetAtTime(phase >= 2 ? 0 : 0.05 * (1 - intf), t, phase >= 2 ? 3 : 0.8);
+      padO[1].frequency.setTargetAtTime(164.8 * (1 - 0.035 * dread), t, 1);
+      padO[2].frequency.setTargetAtTime(220.4 * (1 + 0.05 * dread), t, 1);
       drone.gain.setTargetAtTime(0.3 * intf, t, 0.3);
       crack.gain.setTargetAtTime(intf > 0.05 ? intf * 0.07 * (Math.random() < 0.35 ? 1 : 0.15) : 0, t, 0.02);
     },
@@ -691,7 +983,7 @@ function start(d) {
   requestAnimationFrame(frame);
 }
 window.claude?.hot?.snapshot?.(() => ({ seed, x: sub.x, y: sub.y, best: S.best, b: beasts.map(b => [b.seg[0].x, b.seg[0].y]) }));
-window.__dive = { S, sub, cam, C, ping, open, update, axis, fallback, get beasts() { return beasts; }, get pings() { return pings; }, keys, reset, place, newBeast };
+window.__dive = { S, sub, cam, C, ping, open, update, axis, fallback, get beasts() { return beasts; }, get pings() { return pings; }, get things() { return things; }, get giants() { return giants; }, get ids() { return ids; }, newGiant, spawnGhost, genThings, placeThing, KIND, keys, reset, place, newBeast };
 window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
 }
 </script>
