@@ -363,8 +363,12 @@ function open(x, y) {
   return o;
 }
 function grad(x, y) { const h = 0.15; return [(open(x + h, y) - open(x - h, y)) / (2 * h), (open(x, y + h) - open(x, y - h)) / (2 * h)]; }
+// the sea surface as a ping sees it: a slow swell, never quite the same twice. Only the picture: the craft and
+// everything else still meet the level water line
+const swell = x => 0.5 * Math.sin(x * 0.4 - S.t * 0.5) + 0.25 * Math.sin(x * 0.85 + S.t * 0.65 + 1.3) + 0.12 * Math.sin(x * 1.8 - S.t * 1.1 + 0.4);
+const sea = (x, y) => y < 2 ? Math.min(y - swell(x), y < 0 ? 9 : open(x, y)) : open(x, y);
 function cast(px, py, a, maxR) {
-  const dx = Math.cos(a), dy = Math.sin(a);
+  const dx = Math.cos(a), dy = Math.sin(a), open = sea;
   let t = 0.2, v = open(px + dx * t, py + dy * t);
   if (v < 0) return t;
   while (t < maxR) {
@@ -648,10 +652,10 @@ const markAt = (x, y, t, k) => mark(Math.atan2(y - sub.y, x - sub.x), t, k);
 // The moment it is taken the thing below knows: it roars, the water shakes, and it comes.
 // SIG: what calls this dive. TOW: the craft to be towed
 let SIG = [], TOW = null;
-const MN = { get: '회수', save: '구조' };
-function missionLine() {
-  return MN[MIS] + (FK ? ' · 신호 ' + ['', '', '둘', '셋'][FK + 1] + ' 중 하나' : '');
-}
+// what to do, in the words of the card: where it is (below, calling) and what to do with it
+const MN = { get: ['아래의 신호', '찾아서 가져오기'], save: ['아래의 구조 신호', '찾아서 끌고 오기'] };
+const fakeLine = () => FK ? '신호 ' + ['둘', '셋'][FK - 1] + ' · 진짜는 하나' : '';
+function missionLine() { return MN[MIS].join(' · '); }
 function setupMission() {
   SIG = []; TOW = null;
   const real = CAV.find(c => c.real);
@@ -679,7 +683,7 @@ function sigStep() {
     if (q.sos) { if (d < 300) sfx.sos(d, !q.real); }
     else sfx.signal(d, S.phase === 1, !q.real);
     if (!q.real && d < 300) S.met.add('fake');
-    markAt(q.x, q.y, S.t, 'sig'); earAdd(q.x, q.y, 1.4, 650, 1);
+    markAt(q.x, q.y, S.t, 'sig'); earAdd(q.x, q.y, 1.4, 650, 1); q.lt = S.t;
     q.t = S.t + (S.phase === 0 ? 6.5 + Math.random() * 1.5 : 2.5 + Math.random() * 9 * Math.max(0.35, 1.2 - S.dread)) + (q.real ? 0 : Math.random() * 2);
   }
 }
@@ -1793,7 +1797,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b21';
+const BUILD = 'b22';
 const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -1821,12 +1825,21 @@ function draw() {
   for (const p of lost ? [] : pings) {
     const age0 = S.t - p.t0, lines = [], dots = [];
     for (let l = 0; l < LV; l++) { lines.push(new Path2D()); dots.push(new Path2D()); }
+    let sx = -1e9;
     for (let i = 0; i < p.n; i++) {
       const d = p.d[i];
       if (d < 0) continue;
-      const b = bright(age0 - d / C.ps);
+      let b = bright(age0 - d / C.ps);
       if (b <= 0.01) continue;
-      const a = i / p.n * TAU, wx = p.x + Math.cos(a) * d, wy = p.y + Math.sin(a) * d, l = Math.min(LV - 1, (b * LV) | 0);
+      const a = i / p.n * TAU, wx = p.x + Math.cos(a) * d, wy = p.y + Math.sin(a) * d;
+      if (wy < 1.2 && Math.sin(a) < 0) {   // the surface: water, not rock. Softer, and a grain at a time
+        if (Math.abs(wx - sx) < 0.7) continue;
+        sx = wx; b *= 0.72;
+        const l = Math.min(LV - 1, (b * LV) | 0), s2 = dot * 0.85;
+        dots[l].rect(X(wx) - s2 / 2, Y(wy) - s2 / 2, s2, s2);
+        continue;
+      }
+      const l = Math.min(LV - 1, (b * LV) | 0);
       const x = X(wx), y = Y(wy);
       dots[l].rect(x - dot / 2, y - dot / 2, dot, dot);
       const j = (i + 1) % p.n, d2 = p.d[j];
@@ -2015,8 +2028,8 @@ function counter(k) {
   if (S.stage === 'standby') return;
   g.fillStyle = `rgba(${INK},0.55)`; g.font = `${Math.round(15 * k)}px ${KOR}`; g.textAlign = 'left'; g.textBaseline = 'top';
   g.fillText('접촉 ' + pad2(ids), 42 * k, 40 * k);
-  const ma = S.stage === 'play' && !S.got ? 0.35 * Math.min(1, Math.max(0, (S.t - S.tp - introEnd() + 0.6) / 0.6)) : 0;
-  if (ma > 0) { g.fillStyle = `rgba(${INK},${ma})`; g.fillText(missionLine(), 42 * k, 62 * k); }
+  const ma = S.stage === 'play' ? 0.35 * Math.min(1, Math.max(0, (S.t - S.tp - introEnd() + 0.6) / 0.6)) : 0;
+  if (ma > 0) { g.fillStyle = `rgba(${INK},${ma})`; g.fillText(S.got ? '수면으로' : MN[MIS][1], 42 * k, 62 * k); }
 }
 function craft(k) {
   const x = S.sx, y = S.sy, r = 4.5 * k;
@@ -2050,6 +2063,27 @@ function tape(W, H, k, ppm, Y, oy) {
       for (const o of [-2, 2]) { g.beginPath(); g.moveTo(tx - 7 * k, y + o * k); g.lineTo(tx + 7 * k, y + o * k); g.stroke(); }
     }
   }
+  // what calls, on the tape at the depth it calls from (past the end of the tape: at the end, with its depth), lit
+  // each time it calls. Once it is taken: the surface
+  if (S.stage === 'play') {
+    const goal = S.got ? [{ y: 0, lt: S.t - 0.6 * ((S.t * 0.5) % 1), up: true }] : SIG.filter(q => q.lt && !q.done);
+    let lab = null;
+    for (const q of goal) {
+      const y = Y(q.y), out = y > bot ? 1 : y < top ? -1 : 0, gy = Math.max(top, Math.min(bot, y)), al = 0.35 + 0.65 * Math.exp(-(S.t - q.lt) / 0.9);
+      g.fillStyle = `rgba(${INK},${al})`; g.strokeStyle = `rgba(${INK},${al * 0.6})`;
+      g.beginPath();
+      if (out) { const d = out; g.moveTo(tx + 9 * k, gy + d * 5 * k); g.lineTo(tx + 4 * k, gy - d * 3 * k); g.lineTo(tx + 14 * k, gy - d * 3 * k); }
+      else { g.moveTo(tx + 3 * k, gy); g.lineTo(tx + 10 * k, gy - 4 * k); g.lineTo(tx + 10 * k, gy + 4 * k); }
+      g.closePath(); g.fill();
+      if (!out) for (let i = 1; i <= 2; i++) { g.beginPath(); g.arc(tx + 6 * k, gy, (4 + i * 4) * k, -0.7, 0.7); g.stroke(); }
+      if (out && (!lab || q.lt > lab.lt)) lab = { y: gy, d: out, lt: q.lt, txt: q.up ? '수면' : '신호 ' + Math.round(q.y) };
+    }
+    if (lab) {
+      g.fillStyle = `rgba(${INK},${0.4 + 0.5 * Math.exp(-(S.t - lab.lt) / 0.9)})`; g.font = `${Math.round(13 * k)}px ${KOR}`;
+      g.fillText(lab.txt, tx - 6 * k, lab.y + lab.d * -14 * k);
+    }
+  }
+  g.font = `${Math.round(22 * k)}px ${FIG}`;
   g.fillStyle = `rgba(${INK},0.9)`;
   g.beginPath(); g.moveTo(tx - 1 * k, yc); g.lineTo(tx - 8 * k, yc - 4 * k); g.lineTo(tx - 8 * k, yc + 4 * k); g.closePath(); g.fill();
   g.font = `${Math.round(22 * k)}px ${FIG}`;
@@ -2212,7 +2246,7 @@ function ending(W, H, k) {
   const L = resBox(W, H, k, hb), top = L.T, cx = L.cx;
   g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillStyle = `rgba(${INK},${a})`; g.font = `700 ${Math.round(30 * k)}px ${KOR}`;
-  g.fillText(won ? MN[MIS] : '생환', cx, top);
+  g.fillText(won ? { get: '회수', save: '구조' }[MIS] : '생환', cx, top);
   g.font = `${Math.round(18 * k)}px ${KOR}`;
   g.fillText('잠수 ' + pad2(S.dive) + ' · ' + pad(S.maxD) + ' m · 접촉 ' + pad2(ids), cx, top + 40 * k);
   condDraw(cl, cx, top + 66 * k, k, a);
@@ -2250,6 +2284,7 @@ function intro(W, H, k) {
   g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillStyle = `rgba(${INK},${a * 0.95})`; g.font = `700 ${Math.round(28 * k)}px ${KOR}`; g.fillText('잠수 ' + pad2(S.dive), W / 2, y);
   g.fillStyle = `rgba(${INK},${a * 0.7})`; g.font = `${Math.round(16 * k)}px ${KOR}`; g.fillText(missionLine(), W / 2, y + 36 * k);
+  if (FK) { g.fillStyle = `rgba(${INK},${a * 0.5})`; g.font = `${Math.round(14 * k)}px ${KOR}`; g.fillText(fakeLine(), W / 2, y + 60 * k); }
 }
 // letters set apart, centred on x
 function spaced(txt, x, y, sp) {
