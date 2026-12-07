@@ -62,6 +62,8 @@ let N = mkNoise(1), seed = 1;
 /* ---------- each dive rolls its own: the trench's character, the thing's temper, one or two happenings ---------- */
 // TER: normal | canyon (narrow, tight bends) | abyss (a stretch with the walls out of ping range) | maze (side tunnels everywhere)
 let TER = 'normal', TP = { a0: 0, a1: 0 }, EV = { cur: null, rock: null, sos: null };
+// this dive's secrets (see the secrets section): what each one cuts out of the rock is opened here, inside its box
+let SEC = [];
 function sstep(a, b, x) { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
 // the character holds from a little below the surface to a little above the floor, so the start and the cave stay the same
 const chs = y => sstep(30, 75, y) * (1 - sstep(315, 352, y));
@@ -98,10 +100,13 @@ function terrain(x, y) {
     for (let i = 0; i < 4; i++) dp = Math.min(dp, dSeg(x, y, R.pts[i][0], R.pts[i][1], R.pts[i + 1][0], R.pts[i + 1][1]));
     o = Math.max(o, 2.8 - dp);
   }
-  if (y < SRC_Y - 40) return o;
-  // the trench opens into a cave at the bottom: the same rough rock at its edge, a soft uneven floor of silt
-  const hall = 12.5 - Math.hypot((x - axis(SRC_Y)) * 0.9, (y - SRC_Y + 6) * 1.35) + wn * 1.4;
-  return smin(smax(o, hall, 5), floorY(x) - y, 3.5);
+  if (y >= SRC_Y - 40) {
+    // the trench opens into a cave at the bottom: the same rough rock at its edge, a soft uneven floor of silt
+    const hall = 12.5 - Math.hypot((x - axis(SRC_Y)) * 0.9, (y - SRC_Y + 6) * 1.35) + wn * 1.4;
+    o = smin(smax(o, hall, 5), floorY(x) - y, 3.5);
+  }
+  for (const s of SEC) if (s.shape && x > s.x0 && x < s.x1 && y > s.y0 && y < s.y1) o = s.shape(x, y, o);
+  return o;
 }
 const floorY = x => SRC_Y + 2.4 + 1.6 * N(x * 0.11 + 211.7, 31.3) + 0.6 * N(x * 0.37 + 17.1, 77.7);
 function smax(a, b, k) { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.max(a, b) + h * h * k * 0.25; }
@@ -149,6 +154,8 @@ const KIND = {
   ghost: { name: '식별 불가', need: 99, r: 1.8, clr: 2.4 },
   cache: { name: '상자', need: 2, r: 1.3, clr: 1.0, base: 1.0 },
   sos: { name: '구조 부표', need: 2, r: 1.3, clr: 0 },
+  // a secret: something very large that goes by (see the secrets section)
+  pass: { name: '지나가는 것', need: 2, r: 7, clr: 0 },
 };
 const SRC_Y = 400;   // where the signal comes from: the floor of the trench
 let things = [], nearC = [], giants = [], nextC = 30, giantAt = 70, ids = 0, crng = rng(1), log = [], SRCW = null, B = null;
@@ -204,6 +211,7 @@ function placeThing(kind, y0, spread = 30, prev = null) {
     const c = mkThing(kind, x, y, rot);
     let ok = terrain(x, y) > K.clr && Math.abs(x - axis(y)) > 3.6 && y < SRC_Y - 24;   // the cave below holds only the one wreck
     for (const o of things) if (ok && Math.hypot(o.x - x, o.y - y) < o.r + K.r + 2) ok = false;
+    for (const q of SEC) if (ok && !prev && q.shape && x > q.x0 - K.r && x < q.x1 + K.r && y > q.y0 - K.r && y < q.y1 + K.r) ok = false;   // nor anywhere in a secret place (what an earlier dive left may lie there)
     const R = EV.rock;   // nor across the way round a rockfall
     if (ok && R && Math.abs(y - R.y) < 24 + K.r) for (let i = 0; i < 4; i++) if (dSeg(x, y, R.pts[i][0], R.pts[i][1], R.pts[i + 1][0], R.pts[i + 1][1]) < K.r + 3.4) ok = false;
     for (let a = 0; ok && a < 8; a++) {   // nothing of it may sit across the guaranteed corridor
@@ -233,7 +241,7 @@ function hitThing(c) {
   if (++c.got >= c.need) { c.id = ++ids; c.lab = S.t; log.push(thingName(c)); sfx.chime(); if (c.kind === 'sos' && EV.sos) EV.sos.done = true; } else sfx.blip();
 }
 // something large and slow that passes by, early on
-const gR = j => 2.6 * (1 - j / 14) + 0.7;
+const gR = j => 2.6 * (1 - j / 14) + 0.7, pR = j => 4.4 * (1 - j / 28) + 1.0;
 function newGiant() {
   const side = Math.random() < 0.5 ? -1 : 1, y = sub.y + 48, x = axis(y) + side * Math.max(5, halfW(y) * 0.55), seg = [];
   for (let i = 0; i < 14; i++) seg.push({ x, y: y + i * 2.2 });
@@ -250,7 +258,8 @@ function stepGiant(c, dt) {
   h.x += (tx - h.x) * Math.min(1, dt * 0.6); h.y += c.vy * dt;
   for (let j = 1; j < c.seg.length; j++) {
     const a = c.seg[j - 1], s = c.seg[j], ex = s.x - a.x, ey = s.y - a.y, el = Math.hypot(ex, ey);
-    if (el > 2.2) { s.x = a.x + ex / el * 2.2; s.y = a.y + ey / el * 2.2; }
+    const gp = c.gap || 2.2;
+    if (el > gp) { s.x = a.x + ex / el * gp; s.y = a.y + ey / el * gp; }
   }
 }
 // a tear across the picture: short, and it says nothing about distance (the steady noise does that)
@@ -351,6 +360,7 @@ function phaseStep() {
   }
   boxStep();
   sosStep();
+  secStep();
   if (S.phase === 0 && sub.y > giantAt) { giantAt += 140 + Math.random() * 60; newGiant(); }
   if (S.phase === 1 && S.t >= S.oddT) {
     S.oddT = S.t + (7 + Math.random() * 9) * Math.max(0.45, 1.25 - S.dread);
@@ -447,6 +457,300 @@ function callAt(x, y, delay) {
   sfx.call(Math.hypot(x - sub.x, y - sub.y), delay); earQ.push({ x, y, t: S.t + delay, lv: 1.2, r: 220 });
 }
 
+/* ---------- secrets: a few large places, one or two to a dive, and two things that happen if you wait ---------- */
+// Kept across dives. Each dive holds one place, sometimes two, more often one not yet found:
+//   ribs:   for some 80 m the trench runs through a ribcage: hooks of bone, the same on both sides, evenly spaced
+//   wall:   one side of the trench is a face, dead straight for over 100 m, with openings at even steps; one goes in deep
+//   hollow: behind a slit in the wall, a hollow wider than a ping reaches. A sound made in it rings on and goes no
+//           farther, and the thing will not come in
+//   under:  a crack in the cave floor, down to a low room where wrecks of our own shape lie in a row, with no number
+// and two that are done rather than found:
+//   ear:    in the room at the end of the wall's deep opening, keep still: something knocks. Ping as many times and it
+//           answers, nearer, and the thing goes off to it
+//   pass:   keep still long enough, deep enough, before the box, and something very large goes by
+// Held still within 70 m of a hidden one (the slit, the crack, the room), the listening ring shows a faint something
+// from there, and a thin whistle comes from that side. The ribs and the wall are found by pinging twice beside them.
+const SK = { ribs: '갈비뼈', wall: '곧은 벽', hollow: '빈 공동', under: '바닥 밑', ear: '대답', pass: '지나가는 것' };
+const PLACES = ['ribs', 'wall', 'hollow', 'under'];
+const NSEC = Object.keys(SK).length;
+let FOUND = new Set(), notes = [];
+try { FOUND = new Set(JSON.parse(localStorage.getItem('simhae-found') || '[]').filter(k => k in SK)); } catch (e) {}
+// a frame along the straight line through (ox, oy) that runs sl metres across for each metre down:
+// to(x, y) gives [u, v], u across it (+ toward +x), v along it (+ downward); at(u, v) gives the point back
+function frame(ox, oy, sl) {
+  const c = 1 / Math.hypot(1, sl), s = sl * c;
+  return { to: (x, y) => [(x - ox) * c - (y - oy) * s, (x - ox) * s + (y - oy) * c], at: (u, v) => [ox + u * c + v * s, oy - u * s + v * c] };
+}
+// a distance field worked out once, on a grid of h metres, and read back between its points
+function bake(fn, u0, u1, v0, v1, h) {
+  const nu = Math.ceil((u1 - u0) / h) + 1, nv = Math.ceil((v1 - v0) / h) + 1, D = new Float32Array(nu * nv);
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) D[j * nu + i] = fn(u0 + i * h, v0 + j * h);
+  return (u, v) => {
+    const fu = (u - u0) / h, fv = (v - v0) / h;
+    if (fu < 0 || fv < 0 || fu >= nu - 1 || fv >= nv - 1) return 99;
+    const i = fu | 0, j = fv | 0, a = fu - i, b = fv - j, k = j * nu + i;
+    return (D[k] * (1 - a) + D[k + 1] * a) * (1 - b) + (D[k + nu] * (1 - a) + D[k + nu + 1] * a) * b;
+  };
+}
+// the trench through a ribcage, from depth y0 down. Its line is straight, and the dive line stays near the middle of it
+function ribsAt(y0, sd, r) {
+  const n = 6 + ((r() * 3) | 0), sp = 10, H = (n - 1) * sp / 2 + 13, ym = y0 + H;
+  // the straight line the dive line strays from least, over its whole length
+  const ay = []; for (let y = y0; y <= y0 + 2 * H; y += 2) ay.push([y - ym, axis(y)]);
+  let sl = 0, cx = 0, dev = 1e9;
+  for (let t = -0.3; t <= 0.3; t += 0.01) {
+    let lo = 1e9, hi = -1e9;
+    for (const [v, x] of ay) { const e = x - t * v; lo = Math.min(lo, e); hi = Math.max(hi, e); }
+    if ((hi - lo) / 2 < dev) { dev = (hi - lo) / 2; sl = t; cx = (hi + lo) / 2; }
+  }
+  if (dev > 4.5) return null;
+  const ax = cx - sl * H, bx = cx + sl * H;
+  const A = 19, G = 8.5, F = frame(cx, ym, sl), bones = [], cut = new Map();
+  for (let q = 0; q < 2; q++) cut.set(((r() * n) | 0) * 2 + (r() < 0.5 ? 0 : 1), 0.4 + r() * 0.25);   // one or two broken off short
+  for (let i = 0; i < n; i++) {
+    const v = -H + 13 + i * sp, w = A * Math.sqrt(1 - (v / H) ** 2);
+    for (const e of [-1, 1]) {
+      if (w < G + 5) { bones.push(null); continue; }
+      // a thick bone out of the wall, bowed up and in, then down to a point: a sickle, the same on both sides
+      const f = cut.get(i * 2 + (e > 0 ? 1 : 0)) || 1, p0 = [e * (w + 2.5), v - 4], p1 = [e * (G + (w - G) * 0.3), v - 6], p2 = [e * G, v + 4.5], P = [];
+      for (let q = 0; q <= 8; q++) {
+        const t = q / 8 * f, a = (1 - t) ** 2, b = 2 * (1 - t) * t, c = t * t;
+        P.push([a * p0[0] + b * p1[0] + c * p2[0], a * p0[1] + b * p1[1] + c * p2[1], 2.1 - 1.4 * t]);
+      }
+      const us = P.map(q => q[0]).concat(e * w), vs = P.map(q => q[1]).concat(v - 4);
+      bones.push({ P, kx: e * w, ky: v - 4, u0: Math.min(...us) - 2, u1: Math.max(...us) + 2, v0: Math.min(...vs) - 2, v1: Math.max(...vs) + 2 });
+    }
+  }
+  const bd = bake((u, v) => {
+    let o = 99;
+    for (const bn of bones) {
+      if (!bn || Math.max(bn.u0 - u, u - bn.u1, bn.v0 - v, v - bn.v1) >= o) continue;
+      const P = bn.P;
+      o = Math.min(o, Math.hypot(u - bn.kx, v - bn.ky) - 2.6);
+      for (let q = 0; q < P.length - 1; q++) o = Math.min(o, dSeg(u, v, P[q][0], P[q][1], P[q + 1][0], P[q + 1][1]) - (P[q][2] + P[q + 1][2]) / 2);
+    }
+    return Math.min(o, 6);
+  }, -A - 5, A + 5, -H - 2, H + 2, 0.35);
+  const s = { k: 'ribs', x0: Math.min(ax, bx) - A - 10, x1: Math.max(ax, bx) + A + 10, y0: y0 - 6, y1: y0 + 2 * H + 6, pc: 0, sy: y0, ey: y0 + 2 * H };
+  s.shape = (x, y, o) => {
+    const [u, v] = F.to(x, y), cav = (1 - Math.hypot(u / A, v / H)) * A + 0.5 * N(x * 0.2 + 404.4, y * 0.2 + 8.8);
+    // a smooth shell round it, so its outline is its own and not the trench's (open at both ends, where the trench goes on)
+    o = Math.min(o, Math.max(cav, -6 - cav) + 30 * sstep(H - 14, H - 2, Math.abs(v)));
+    return Math.min(Math.max(o, cav), bd(u, v));
+  };
+  s.near = (x, y) => { const [u, v] = F.to(x, y); return Math.abs(v) < H + 6 && Math.abs(u) < A + 20; };
+  return s;
+}
+// one side of the trench a flat face from depth y0 down, on side sd. It stands 8 m off the dive line where that comes
+// nearest, and the open water in front of it runs back to the dive line between a flat top and a flat bottom
+function wallAt(y0, sd, r) {
+  const Lw = 100 + r() * 30, a0 = axis(y0), sl = (axis(y0 + Lw) - a0) / Lw;
+  if (Math.abs(sl) > 0.3) return null;
+  let off = -1e9;
+  for (let y = y0; y <= y0 + Lw; y += 2) off = Math.max(off, sd * (axis(y) - a0 - sl * (y - y0)));
+  off += 8;
+  for (let y = y0; y <= y0 + Lw; y += 2) if (sd * (a0 + sl * (y - y0) - axis(y)) + off > 24) return null;
+  const F = frame(a0 + sd * off, y0, sl), Lt = Lw * Math.hypot(1, sl), T = 8, sp = 9, nk = Math.floor((Lt - 10) / sp) + 1;
+  const dm0 = 16 + r() * (Lt - 44), dmL = 12 + r() * 6;   // a stretch where the face has come away
+  const hurt = v => sstep(dm0 - 3, dm0 + 2, v) * (1 - sstep(dm0 + dmL - 2, dm0 + dmL + 3, v));
+  const W = (u, v) => F.at(sd * u, v);   // u here: into the rock from the face
+  // one opening goes on in, to a room, if there is rock enough behind for it
+  let door = -1;
+  const ks = [];
+  for (let k = 1; k < nk - 1; k++) if (hurt(6 + k * sp) < 0.01) ks.push([Math.abs(k - nk / 2) + r() * 2, k]);
+  ks.sort((a, b) => a[0] - b[0]);
+  for (const [, k] of ks) {
+    const tk = 6 + k * sp;
+    let ok = true;
+    for (const [u, v] of [[9, tk], [13, tk + 3], [14, tk], [14, tk - 3], [19, tk + 4.5], [19, tk - 4.5], [25, tk], [25, tk + 4], [25, tk - 4], [19, tk]]) {
+      const [x, y] = W(u, v);
+      if (terrain(x, y) > -1) { ok = false; break; }
+    }
+    if (ok) { door = k; break; }
+  }
+  const s = { k: 'wall', pc: 0, sy: y0, ey: y0 + Lw, door };
+  const cs = [W(-30, -8), W(-30, Lt + 8), W(26, -8), W(26, Lt + 8)];
+  s.x0 = Math.min(...cs.map(p => p[0])) - 2; s.x1 = Math.max(...cs.map(p => p[0])) + 2;
+  s.y0 = Math.min(...cs.map(p => p[1])) - 2; s.y1 = Math.max(...cs.map(p => p[1])) + 2;
+  s.shape = (x, y, o) => {
+    const [uu, v] = F.to(x, y), w = sd * uu;
+    if (v < -8 || v > Lt + 8) return o;
+    const hv = hurt(v), we = w + hv * (1.5 + 3.5 * (0.5 + N(x * 0.35 + 77.7, y * 0.35 + 1.9)));
+    o = Math.max(o, Math.min(-we, v, Lt - v, sd * (x - axis(y)) + 4));
+    o = Math.min(o, Math.max(-we, w - T, -2 - v, v - Lt - 2));
+    const k = Math.round((v - 6) / sp), tk = 6 + k * sp;
+    if (k >= 0 && k < nk && hv < 0.05) {
+      const dv = Math.abs(v - tk);
+      o = Math.max(o, Math.min(3 - w, 2 - dv, w + 4));   // (reaching out a little into the open water, so the opening has no lip)
+      if (k === door) o = Math.max(o, Math.min(18 - w, 1.6 - dv, w + 4), Math.min(w - 15.5, 22.5 - w, 3 - dv));
+    }
+    return o;
+  };
+  s.near = (x, y) => { const [uu, v] = F.to(x, y), w = sd * uu; return v > -10 && v < Lt + 10 && w > -45 && w < 10; };
+  if (door >= 0) {   // and the room at the end of it is where something answers
+    const tk = 6 + door * sp, [hx, hy] = W(19, tk), [kx, ky] = W(50, tk + 110);
+    s.ear = {
+      k: 'ear', hx, hy, kx, ky, st: 0, kn: 2 + ((r() * 3) | 0), way: [W(-5, tk), W(3, tk), W(12, tk), [hx, hy]],
+      inside: (x, y, m) => { const [uu, v] = F.to(x, y), w = sd * uu; return w > 15.5 + m && w < 22.5 - m && Math.abs(v - tk) < 3 - m; },
+    };
+  }
+  return s;
+}
+// a slit in the wall at depth y on side sd, and behind it the hollow
+function hollowAt(y, sd, r) {
+  const a = 48 + r() * 14, b = 24 + r() * 8, hw = halfW(y);
+  const mx = axis(y) + sd * Math.max(1, hw - 2), my = y, len = 12 + r() * 6;
+  const cx = axis(y) + sd * (hw + len + a * 0.9), cy = y - b * 0.3, ex = cx - sd * a * 0.9, ey = cy + b * 0.3;
+  const rock = (x, yy) => terrain(x, yy) < -1;
+  if (terrain(mx, my) < 1.5 || !rock(cx, cy)) return null;
+  let n = 0, m = 0;
+  for (let i = 0; i < 28; i++) {
+    const t = i / 28 * TAU;
+    if (rock(cx + Math.cos(t) * a * 1.12, cy + Math.sin(t) * b * 1.18)) n++;
+    if (rock(cx + Math.cos(t) * a * 0.6, cy + Math.sin(t) * b * 0.6)) m++;
+  }
+  if (n < 24 || m < 25) return null;
+  // the slit bends once on its way in, so from the trench a ping shows only its first few metres
+  const bx = (mx + ex) / 2, by = (my + ey) / 2 + (r() < 0.5 ? -1 : 1) * (4 + r() * 2);
+  for (let i = 1; i <= 8; i++) if (!rock(mx + (bx - mx) * (0.2 + i / 10), my + (by - my) * (0.2 + i / 10)) || !rock(bx + (ex - bx) * i / 10, by + (ey - by) * i / 10)) return null;
+  const sp = [];   // points hanging from the roof, fewer and shorter standing on the floor
+  for (let u = -a * 0.85; u < a * 0.85; u += 5 + r() * 5) {
+    const f = Math.sqrt(1 - (u / a) ** 2);
+    sp.push({ x: cx + u, y: cy - b * f - 4, L: (3 + r() * 10) * f + 4, w: 1.2 + r() * 1.4, dn: 1 });
+    if (r() < 0.35 && Math.abs(cx + u + 2.5 - ex) > 12) sp.push({ x: cx + u + 2.5, y: cy + b * f + 4, L: (2 + r() * 4) * f + 3, w: 1.6 + r(), dn: -1 });
+  }
+  const q0 = (x, yy) => Math.hypot((x - cx) / a, (yy - cy) / b);
+  const s = { k: 'hollow', cx, cy, hx: mx, hy: my, way: [[mx, my], [bx, by], [ex, ey]], sy: cy - b, ey: cy + b,
+    x0: Math.min(mx, cx - a * 1.25) - 3, x1: Math.max(mx, cx + a * 1.25) + 3, y0: cy - b * 1.25 - 6, y1: cy + b * 1.25 + 6 };
+  s.shape = (x, yy, o) => {
+    const q = q0(x, yy) + 0.13 * N(x * 0.03 + 123.4, yy * 0.03 + 56.7) + 0.05 * N(x * 0.09 + 41.2, yy * 0.09 + 3.3) + 0.015 * N(x * 0.3 + 9.1, yy * 0.3 + 2.2);
+    const sw = 1.7 + 0.35 * N(x * 0.25 + 31.3, yy * 0.25 + 7.7);
+    o = Math.max(o, (1 - q) * b, sw - dSeg(x, yy, mx, my, bx, by), sw - dSeg(x, yy, bx, by, ex, ey));
+    for (const p of sp) {
+      if (Math.abs(x - p.x) > p.w + 1.5) continue;
+      const t = (yy - p.y) * p.dn / p.L;   // 0 at its root, 1 at its point
+      if (t < -0.5 || t > 1.4) continue;
+      o = Math.min(o, t > 1 ? Math.hypot(x - p.x, yy - p.y - p.dn * p.L) : (Math.abs(x - p.x) - p.w * (1 - Math.max(0, t))) * 0.8);
+    }
+    return o;
+  };
+  s.inside = (x, yy, mg) => q0(x, yy) < 1 - mg / b;
+  s.out = (x, yy, mg) => { const f = (1 + mg / b) / Math.max(q0(x, yy), 0.01); return [cx + (x - cx) * f, cy + (yy - cy) * f]; };
+  return s;
+}
+// a crack in the cave floor across from the box, down to a long low room; on its floor, in a row and all alike,
+// wrecks the shape of our own craft. They ping with our ping, all together, and carry no number
+function underAt(sd2) {
+  const ax = axis(SRC_Y), px = ax - sd2 * 7.5, py = floorY(px) - 1, a = 38, b = 7.5, cx = ax - sd2 * 6, cy = SRC_Y + 36, fl = cy + 4.5;
+  const P = [[px, py], [px - sd2 * 2.5, SRC_Y + 12], [px + sd2 * 1.5, SRC_Y + 21], [px - sd2 * 1, cy - b + 1.5]];
+  const wr = [];
+  for (let i = 0; i < 6; i++) wr.push([cx + (i - 2.5) * 11, fl - 1.6]);
+  const s = { k: 'under', hx: px, hy: py, way: P.concat([[P[3][0], cy]]), sy: SRC_Y, ey: fl, x0: cx - a - 4, x1: cx + a + 4, y0: py - 4, y1: fl + 4, wr, pT: S.t + 6 };
+  s.shape = (x, y, o) => {
+    const q = Math.hypot((x - cx) / a, (y - cy) / b) + 0.05 * N(x * 0.1 + 5.5, y * 0.1 + 66.6);
+    o = Math.max(o, Math.min((1 - q) * b, fl - y + 0.3 * N(x * 0.4 + 2.2, 0.5)));
+    for (let i = 0; i < 3; i++) o = Math.max(o, 1.75 + 0.3 * N(x * 0.3 + i * 7.7, y * 0.3) - dSeg(x, y, P[i][0], P[i][1], P[i + 1][0], P[i + 1][1]));
+    const i = Math.max(0, Math.min(5, Math.round((x - wr[0][0]) / 11))), dx = Math.abs(x - wr[i][0]), dy = Math.abs(y - wr[i][1]);
+    return Math.min(o, (dx * 2.4 + dy * 3.6 - 8.64) / 4.33);   // our own outline, each one the same
+  };
+  s.inside = (x, y, mg) => Math.hypot((x - cx) / a, (y - cy) / b) < 1 - mg / b && y < fl - mg;
+  return s;
+}
+function setupSecrets(sd2, force) {
+  SEC = []; notes = []; S.found = []; S.newF = new Set(); S.inEcho = false;
+  const r = rng(seed + 91), pick = force ? force.map(k => k === 'ear' ? 'wall' : k).filter(k => PLACES.includes(k)) : [];
+  if (!force) {
+    const want = r() < 0.4 ? 2 : 1, fresh = k => !FOUND.has(k) || (k === 'wall' && !FOUND.has('ear'));
+    while (pick.length < want) {
+      const w = PLACES.map(k => pick.includes(k) ? 0 : fresh(k) ? 3 : 1);
+      let q = r() * w.reduce((x, y) => x + y, 0), i = 0;
+      while (i < w.length - 1 && q >= w[i]) { q -= w[i]; i++; }
+      pick.push(PLACES[i]);
+    }
+  }
+  // they may not run into each other, nor across the rockfall's way round or the open abyss; the hollow keeps clear of
+  // the rescue call too (what calls there may be the thing, asleep, and the hollow is where it cannot be)
+  const spans = [], clear = (k, a, b) => spans.every(([c, d]) => b + 25 < c || a > d + 25) && !(EV.rock && a < EV.rock.y + 30 && b > EV.rock.y - 30)
+    && !(k === 'hollow' && EV.sos && a < EV.sos.y + 40 && b > EV.sos.y - 40) && !(TER === 'abyss' && a < TP.a1 + 30 && b > TP.a0 - 30);
+  const spare = PLACES.filter(k => !pick.includes(k) && k !== 'under');   // stand-ins, should one not fit this trench; the floor last
+  if (!pick.includes('under')) spare.push('under');
+  for (let k of pick) {
+    for (let tries = 0; tries < 4 && k; tries++) {
+      let s = null;
+      if (k === 'under') s = SEC.some(q => q.k === 'under') ? null : underAt(sd2);
+      else for (let t = 0; t < 60 && !s; t++) {
+        const y = 60 + r() * (k === 'wall' ? 165 : k === 'ribs' ? 205 : 280), sd = r() < 0.5 ? -1 : 1;   // (where its far end still clears the cave)
+        s = k === 'ribs' ? ribsAt(y, sd, r) : k === 'wall' ? wallAt(y, sd, r) : hollowAt(y, sd, r);
+        if (s && (s.ey > SRC_Y - 48 || !clear(k, s.sy, s.ey))) s = null;
+      }
+      if (s) {
+        SEC.push(s); spans.push([s.sy, s.ey]);
+        if (s.ear) SEC.push(s.ear);
+        break;
+      }
+      k = force ? null : spare.splice(spare.length > 1 ? (r() * (spare.length - 1)) | 0 : 0, 1)[0];
+    }
+  }
+  SEC.push({ k: 'pass' });
+}
+function found(s, note) {
+  if (s.got) return;
+  s.got = true; S.found.push(s.k);
+  if (!FOUND.has(s.k)) { S.newF.add(s.k); FOUND.add(s.k); try { localStorage.setItem('simhae-found', JSON.stringify([...FOUND])); } catch (e) {} }
+  sfx.found();
+  if (note) notes.push({ t: S.t, txt: '발견 · ' + SK[s.k] });
+}
+function secStep() {
+  S.inEcho = SEC.some(s => s.k === 'hollow' && s.inside(sub.x, sub.y, 0));
+  for (const s of SEC) {
+    if (s.wr && S.t >= s.pT) {   // the row under the floor sounds, all at once, and the thing hears it a little
+      s.pT = S.t + 10 + Math.random() * 5;
+      const [x, y] = s.wr[2], d = Math.hypot(x - sub.x, y - sub.y);
+      if (d < 170) { sfx.beacon(d, 0.9); earAdd(x, y, 1.1, 220, 1); for (const [wx, wy] of s.wr) pulses.push({ x: wx, y: wy, t: S.t }); hear(x, y, 70, false, true); }
+    }
+    if (s.got) continue;
+    if (s.ft && S.t >= s.ft) found(s, true);
+    else if (s.k === 'hollow' || s.k === 'under') { if (s.inside(sub.x, sub.y, 2)) found(s, true); }
+    else if (s.k === 'ear') earStep(s);
+    else if (s.k === 'pass') {
+      if (!s.c && !S.got && sub.y > 110 && S.still > 20) passBy(s);
+      else if (s.c && s.c.seg.some(q => Math.hypot(q.x - sub.x, q.y - sub.y) < 26)) found(s, true);
+    }
+  }
+}
+// still in the room a while: knocks from far below. As many pings back, and they come again, nearer, and the thing goes to hear what
+function earStep(s) {
+  if (s.st === 0) {
+    s.q = s.inside(sub.x, sub.y, 0.3) && S.lis > 0.8 ? (s.q || 0) + S.dt : 0;
+    if (s.q > 4) { s.st = 1; s.t = S.t; s.n = 0; knock(s, 130); }
+  } else if (s.n > 0 && S.t - s.lp > 2.6) {
+    if (s.n === s.kn) { knock(s, 70); found(s, true); lure(s.kx, s.ky); }
+    s.st = 0; s.q = 0;
+  } else if (S.t - s.t > 18) { s.st = 0; s.q = 0; }
+}
+// the answer is louder than the pings that asked for it: whatever the thing was after, it turns and goes there
+// (unless it is right on the craft, or asleep in its cave, or keeping its distance)
+function lure(x, y) {
+  for (const b of beasts) {
+    if (b.dorm || b.watch || b.mode === 'chase') continue;
+    const h = b.seg[0];
+    b.mode = 'hunt'; b.homing = false; b.tx = x + (Math.random() * 2 - 1) * 4; b.ty = y + (Math.random() * 2 - 1) * 4;
+    callAt(h.x, h.y, Math.hypot(h.x - sub.x, h.y - sub.y) / C.callSpeed + 0.4);
+  }
+}
+function knock(s, d) {
+  const a = Math.atan2(s.ky - sub.y, s.kx - sub.x), x = sub.x + Math.cos(a) * d, y = sub.y + Math.sin(a) * d;
+  for (let i = 0; i < s.kn; i++) { sfx.knock(d, 0.4 + i * 0.55); earQ.push({ x, y, t: S.t + 0.4 + i * 0.55, lv: 1.2, r: 260 }); }
+  S.mark = { a, t: S.t + 0.4 };
+}
+// something very large, from below, up past the craft at a distance; it makes the noise, and does nothing
+function passBy(s) {
+  const side = sub.x > axis(sub.y) ? -1 : 1, y = sub.y + 45, x = axis(y) + side * Math.max(6, halfW(y) * 0.6), seg = [];
+  for (let i = 0; i < 28; i++) seg.push({ x, y: y + i * 2.8 });
+  s.c = { kind: 'pass', seg, side, vy: -1.5, need: 2, got: 0, id: 0, seen: -99, lab: -99, flee: false, ph: 0, r: 8, gap: 2.8, sec: s };
+  giants.push(s.c);
+}
+
 /* ---------- listening: hold still, and a ring round the craft shows where sounds come from ---------- */
 // newest sounds on the inside; every 0.3 s the rings move one step out, so a moving sound leaves a trail
 const EB = 48, ER = 9, ear = new Float32Array(EB), hist = [];
@@ -485,7 +789,15 @@ function listenStep(dt) {
       if (v > vg) { vg = v; vp = Math.max(-1, Math.min(1, (x - sub.x) / 20)); }
     } else if (c.kind === 'ghost' && c.solid) earAdd(c.x, c.y, 0.35, 60, ka);
   }
-  S.hum = { g: hg, p: hp, vg, vp };
+  let sg = 0, sgp = 0;
+  for (const s of SEC) {
+    if (s.got || s.hx == null) continue;
+    const x = s.hx, y = s.hy, v = 0.3 * (1 - Math.hypot(x - sub.x, y - sub.y) / 70);
+    if (v <= 0) continue;
+    earAdd(x, y, 0.3, 70, ka);
+    if (v > sg) { sg = v; sgp = Math.max(-1, Math.min(1, (x - sub.x) / 25)); }
+  }
+  S.hum = { g: hg, p: hp, vg, vp, sg, sp: sgp };
   for (const q of earQ) if (S.t >= q.t) { q.done = true; earAdd(q.x, q.y, q.lv, q.r, 1); }
   earQ = earQ.filter(q => !q.done);
   const h0 = hist[0];
@@ -510,6 +822,7 @@ function reset(sd, at, force) {
   const sd2 = crng() < 0.5 ? -1 : 1;
   const wx = axis(SRC_Y) + sd2 * 4.5, slope = (floorY(wx + 2.5) - floorY(wx - 2.5)) / 5;
   SRCW = mkThing('wreck', wx, floorY(wx) - 1.9, Math.atan(slope) + sd2 * 0.1); SRCW.src = true; things.push(SRCW);
+  setupSecrets(sd2, force && force.sec);
   for (const p of past) placeThing(p.k === 'b' ? 'cache' : 'wreck', Math.max(18, Math.min(SRC_Y - 30, p.y)), 6, p);
   setupEvents();
   S.met = new Set(); S.newC = null; S.flow = 0;
@@ -587,12 +900,13 @@ function place(b, r0, r1, side, dir = 1) {
   for (let k = 0; k < 80; k++) {
     const r = r0 + Math.random() * (r1 - r0), y = sub.y + dir * r * (side ? 0.6 + Math.random() * 0.3 : 0.85 + Math.random() * 0.15);
     const x = axis(y) + (Math.random() * 2 - 1) * (halfW(y) + 25), dd = Math.hypot(x - sub.x, y - sub.y);
-    if (dd >= Math.max(C.jumpMin, r0 * 0.7) && dd <= r1 + 25 && open(x, y) > 3) { for (const s of b.seg) { s.x = x; s.y = y; } b.mode = 'roam'; b.vx = b.vy = 0; return true; }
+    if (dd >= Math.max(C.jumpMin, r0 * 0.7) && dd <= r1 + 25 && open(x, y) > 3 && !SEC.some(s => s.inside && s.inside(x, y, -4))) { for (const s of b.seg) { s.x = x; s.y = y; } b.mode = 'roam'; b.vx = b.vy = 0; return true; }
   }
   return false;
 }
 // a ping is loud: out of sight, the thing closes half the distance at once
 function hear(x, y, rad, loud, soft) {
+  if (SEC.some(s => s.k === 'hollow' && s.inside(x, y, 0))) return;   // a sound made in the hollow stays in it
   for (const b of beasts) {
     const h = b.seg[0];
     let d = Math.hypot(h.x - x, h.y - y);
@@ -621,7 +935,7 @@ function stepBeast(b, dt) {
   const awake = !T.freeze || S.t < (b.wake || 0);
   if (awake && dS < (S.lis > 0.6 ? T.senseStill : T.sense) && los(h.x, h.y, sub.x, sub.y)) { b.mode = 'chase'; b.tm = 2.5; b.homing = false; }
   // the engine at speed carries a little way: a thing casting about shifts its search toward it
-  if (!b.watch && (b.mode === 'roam' || b.mode === 'search') && spS > T.loudV && dS < T.hearEngine && S.t > (b.eT || 0)) {
+  if (!b.watch && !S.inEcho && (b.mode === 'roam' || b.mode === 'search') && spS > T.loudV && dS < T.hearEngine && S.t > (b.eT || 0)) {
     b.eT = S.t + 1.2; b.mode = 'search'; b.tx = sub.x; b.ty = sub.y; b.tm = Math.max(b.tm, 4);
   }
   let sp = C.roam, tx = b.tx, ty = b.ty;
@@ -654,6 +968,9 @@ function stepBeast(b, dt) {
   const dx = tx - h.x, dy = ty - h.y, dl = Math.hypot(dx, dy) || 1, k = 1 - Math.exp(-2.2 * dt);
   b.vx += (dx / dl * sp - b.vx) * k; b.vy += (dy / dl * sp - b.vy) * k;
   h.x += b.vx * dt; h.y = Math.max(2, h.y + b.vy * dt);
+  for (const s of SEC) if (s.k === 'hollow' && s.inside(h.x, h.y, -3)) {   // it will not go into the hollow
+    [h.x, h.y] = s.out(h.x, h.y, 3); b.vx *= 0.3; b.vy *= 0.3;
+  }
   for (let j = 1; j < b.seg.length; j++) {
     const a = b.seg[j - 1], s = b.seg[j], ex = s.x - a.x, ey = s.y - a.y, el = Math.hypot(ex, ey);
     const gp = C.segGap * T.scale;
@@ -733,6 +1050,11 @@ function ping(free) {
   }
   S.pn = (S.pn || 0) + 1;
   pings.push({ x: sub.x, y: sub.y, t0: S.t, d, n, clut, hitG: new Set(), id: S.pn });
+  if (S.inEcho) for (let i = 1; i <= 2; i++) pings.push({ x: sub.x, y: sub.y, t0: S.t + 0.62 * i, d, n, clut: [], hitG: new Set(), id: S.pn, rev: true });   // the walls answer again, twice
+  for (const s of SEC) {
+    if (s.k === 'ear' && s.st === 1 && !free && s.inside(sub.x, sub.y, 0)) { s.n++; s.lp = S.t; }
+    if (s.near && !s.got && !s.ft && s.near(sub.x, sub.y) && ++s.pc >= 2) s.ft = S.t + 0.9;   // the second ping beside it shows what it is
+  }
   if (EV.cur && S.flow > 0.2) {   // what drifts in the running water shows which way it runs
     const cu = EV.cur;
     for (let q = 0; q < 14; q++) {
@@ -759,7 +1081,12 @@ function ping(free) {
   if (!free) S.cd = C.cd;
   if (!free) { S.pinged = true; hear(sub.x, sub.y, BT.hearPing, true); }
   sfx.ping();
-  if (hits.length) { hits.sort((a, b) => a - b); sfx.ret(hits[hits.length >> 1] / C.ps, Math.min(1, hits.length / 300)); }
+  if (hits.length) {
+    hits.sort((a, b) => a - b);
+    const md = hits[hits.length >> 1] / C.ps, v = Math.min(1, hits.length / 300);
+    sfx.ret(md, v);
+    if (S.inEcho) { sfx.ret(md + 0.62, v * 0.6); sfx.ret(md + 1.24, v * 0.35); }
+  }
 }
 function die() {
   S.stage = 'dead'; S.td = S.t; S.path.push([sub.x, sub.y]); noteSeen();
@@ -800,7 +1127,7 @@ function update(dt) {
   // the wavefront meets the thing: its echo comes back as a blot, not a wall
   for (const p of pings) {
     const R0 = (S.t - dt - p.t0) * C.ps, R1 = (S.t - p.t0) * C.ps;
-    if (R0 > C.range) continue;
+    if (R0 > C.range || p.rev) continue;
     // returns the bearing when this frame's wavefront reaches a circle the ping can see, else null
     const reach = (x, y, r) => {
       const dx = x - p.x, dy = y - p.y, dn = Math.hypot(dx, dy) - r;
@@ -824,7 +1151,7 @@ function update(dt) {
     for (const c of giants) {
       let any = false;
       c.seg.forEach((s, j) => {
-        const r = gR(j), a = reach(s.x, s.y, r);
+        const r = c.kind === 'pass' ? pR(j) : gR(j), a = reach(s.x, s.y, r);
         if (a === null) return;
         const fr = j < 3, nq = fr ? 2 : 0;
         for (let q = -nq; q <= nq; q++) { const aa = a + Math.PI + q * 0.3; becho.push({ x: s.x + Math.cos(aa) * r, y: s.y + Math.sin(aa) * r, t: S.t, k: 'g', pid: p.id, bd: !fr }); }
@@ -865,7 +1192,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b15';
+const BUILD = 'b16';
 const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -921,7 +1248,7 @@ function draw() {
     }
     g.globalAlpha = 1;
     const R = age0 * C.ps;
-    if (R < C.range) {
+    if (!p.rev && R < C.range) {
       g.beginPath();
       let pen = false;
       for (let i = 0; i <= p.n; i += 2) {
@@ -952,12 +1279,21 @@ function draw() {
   if (!lost) marks(X, Y, k, ppm);
   for (const e of touches) { const b = Math.exp(-(S.t - e.t) / 0.5); g.fillStyle = `rgba(${INK},${b})`; g.fillRect(X(e.x) - dot / 2, Y(e.y) - dot / 2, dot, dot); }
   if (!lost) box(X, Y, k, ppm);
-  if (S.stage === 'play') { listenRing(k); craft(k); bearing(W, H, k); }
+  if (S.stage === 'play') { listenRing(k); craft(k); bearing(W, H, k); noteDraw(k); }
   if (S.stage !== 'end' && !lost) { tape(W, H, k, ppm, Y, oy); counter(k); }
   if (S.stage === 'play' && S.t - S.hintT < 7 && S.carry) hint(W, H, k, true);   // how to drop it: gone once it is dropped
   else if (S.stage === 'play' && !S.got && !(S.pinged && S.moved && S.heard) && S.t - S.tp < 25) hint(W, H, k);
   if (S.stage === 'dead') dead(W, H, k);
   if (S.stage === 'end') ending(W, H, k);
+}
+// what was just found, said once over the craft
+function noteDraw(k) {
+  notes = notes.filter(n => S.t - n.t < 4.5);
+  g.font = `${Math.round(15 * k)}px ${KOR}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (const n of notes) {
+    const age = S.t - n.t, a = Math.max(0, Math.min(1, age / 0.4, (4.5 - age) / 1));
+    g.fillStyle = `rgba(${INK},${a * 0.9})`; g.fillText(n.txt, S.sx, S.sy - 58 * k);
+  }
 }
 // brackets on what a ping touched, its number once it is identified, a faint pip after that
 function marks(X, Y, k, ppm) {
@@ -965,6 +1301,7 @@ function marks(X, Y, k, ppm) {
   // the depth readout beside the craft at the right edge (see tape): a label that would run into it goes up above it
   g.font = `${Math.round(22 * k)}px ${FIG}`;
   const tagX = SW - Math.round(30 * k) - 12 * k - g.measureText(pad(sub.y)).width - 8 * k, tagY = Math.max(SH * 0.1, Math.min(SH * 0.9, S.sy));
+  const put = [];   // labels already written this frame: a new one that would run into one goes up above it
   for (const c of things.concat(giants)) {
     const cx = c.seg ? c.seg[3].x : c.x, cy = c.seg ? c.seg[3].y : c.y, x = X(cx), y = Y(cy);
     if (x < -80 || y < -80 || x > SW + 80 || y > SH + 80) continue;
@@ -985,7 +1322,14 @@ function marks(X, Y, k, ppm) {
     if (txt && lx + tw > tagX && ly > tagY - 14 * k && ly - 15 * k < tagY + 14 * k) {
       ly = tagY - 16 * k;
     }
-    if (txt) g.fillText(txt, lx, ly);
+    if (txt) {
+      for (let n = 0; n < 6; n++) {
+        const o = put.find(q => lx < q[0] + q[2] + 6 * k && q[0] < lx + tw + 6 * k && ly > q[1] - 15 * k && ly - 15 * k < q[1]);
+        if (!o) break;
+        ly = o[1] - 16 * k;
+      }
+      put.push([lx, ly, tw]); g.fillText(txt, lx, ly);
+    }
     else for (let i = 0; i < c.need; i++) { const px = x - s + i * 7 * k, py = y - s - 9 * k; if (i < c.got) g.fillRect(px, py, 4 * k, 4 * k); else g.strokeRect(px, py, 4 * k, 4 * k); }
   }
 }
@@ -1097,11 +1441,16 @@ function dead(W, H, k) {
 function condLines(W, H, k) {
   g.font = `${Math.round(13 * k)}px ${KOR}`;
   const parts = Object.keys(CN).filter(c => S.met && S.met.has(c)).map(c => CN[c] + (S.newC && S.newC.has(c) ? ' (처음)' : ''));
-  if (!parts.length) return [];
-  const one = parts.join(' · '), maxW = (wide(W, H) ? W * 0.5 : W) - 90 * k;
-  if (g.measureText(one).width <= maxW) return [one];
-  const h = Math.ceil(parts.length / 2);
-  return [parts.slice(0, h).join(' · '), parts.slice(h).join(' · ')];
+  const maxW = (wide(W, H) ? W * 0.5 : W) - 90 * k, out = [];
+  const fit = ps => {
+    if (!ps.length) return;
+    const one = ps.join(' · '), h = Math.ceil(ps.length / 2);
+    if (g.measureText(one).width <= maxW) out.push(one); else out.push(ps.slice(0, h).join(' · '), ps.slice(h).join(' · '));
+  };
+  fit(parts);
+  // secrets: how many of all, ever, then what this dive found
+  if (FOUND.size) fit(['발견 ' + pad2(FOUND.size) + ' / ' + pad2(NSEC), ...(S.found || []).map(c => SK[c] + (S.newF && S.newF.has(c) ? ' (처음)' : ''))]);
+  return out;
 }
 function condDraw(cl, cx, y, k, a) {
   g.font = `${Math.round(13 * k)}px ${KOR}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = `rgba(${INK},${a * 0.7})`;
@@ -1127,9 +1476,9 @@ function resBox(W, H, k, hb) {
 function route(P, k, a, at) {
   const pts = S.path, n = pts ? pts.length : 0;
   if (n < 2) return;
-  let x0 = 1e9, x1 = -1e9;
-  for (const p of pts) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; }
-  const sy = P.h / (SRC_Y + 6), sx = Math.min(P.w * 0.9 / Math.max(20, x1 - x0), sy * 3), mx = (x0 + x1) / 2;
+  let x0 = 1e9, x1 = -1e9, y1 = SRC_Y + 6;
+  for (const p of pts) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] + 4 > y1) y1 = p[1] + 4; }
+  const sy = P.h / y1, sx = Math.min(P.w * 0.9 / Math.max(20, x1 - x0), sy * 3), mx = (x0 + x1) / 2;
   const X = x => P.x + P.w / 2 + (x - mx) * sx, Y = y => P.y + Math.max(0, y) * sy;
   g.lineWidth = Math.max(1, k);
   g.strokeStyle = `rgba(${INK},${0.3 * a})`;
@@ -1376,7 +1725,7 @@ function diag(dt) {
 
 /* ---------- sound ---------- */
 const sfx = (() => {
-  let A = null, M, wet, drone, crack, white, brown, pad, padO = [], ambG, rumG, rumP, hisG, hisP, hyd, flowG;
+  let A = null, M, wet, drone, crack, white, brown, pad, padO = [], ambG, rumG, rumP, hisG, hisP, hyd, flowG, secG, secP;
   const env = (node, t, a, peak, dec, out) => {
     const gn = A.createGain(); gn.gain.setValueAtTime(0.0001, t);
     gn.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t + a); gn.gain.exponentialRampToValueAtTime(0.0001, t + a + dec);
@@ -1415,6 +1764,9 @@ const sfx = (() => {
       hs.connect(hb); hb.connect(hisG); out(hisG, hisP); hs.start();
       const hy = src(white, true), hh = filt('highpass', 5200); hyd = A.createGain(); hyd.gain.value = 0;
       hy.connect(hh); hh.connect(hyd); hyd.connect(M); hy.start();
+      // a thin whistle, like water drawn across a narrow opening, from the side a secret is on
+      const ss = src(white, true), sb = filt('bandpass', 640, 18); secG = A.createGain(); secG.gain.value = 0; secP = pan();
+      ss.connect(sb); sb.connect(secG); out(secG, secP); ss.start();
       const ws = src(white, true), wb = filt('bandpass', 380, 0.5); flowG = A.createGain(); flowG.gain.value = 0;   // running water
       ws.connect(wb); wb.connect(flowG); flowG.connect(M); ws.start();
       drone = A.createGain(); drone.gain.value = 0;
@@ -1513,6 +1865,17 @@ const sfx = (() => {
       s.connect(lp); env(lp, t, 0.005, 0.25 + 0.5 * k, 0.35, [M]); s.start(t); s.stop(t + 0.5);
       o.frequency.value = 52; env(o, t, 0.005, 0.15 + 0.35 * k, 0.5, [M]); o.start(t); o.stop(t + 0.6);
     },
+    // found: three low notes, the last one a little flat
+    found() {
+      if (!A) return; const t = A.currentTime;
+      [[220, 0], [330, 0.35], [311, 0.7]].forEach(([f, dt]) => { const o = A.createOscillator(); o.frequency.value = f; env(o, t + dt, 0.02, 0.08, 2.2, [M, wet]); o.start(t + dt); o.stop(t + dt + 2.4); });
+    },
+    // a knock on rock, far off: duller the farther
+    knock(d, delay = 0) {
+      if (!A) return; const t = A.currentTime + delay, v = Math.max(0.15, 1 - d / 200), s = src(brown), lp = filt('lowpass', Math.max(180, 900 - d * 4)), o = A.createOscillator();
+      s.connect(lp); env(lp, t, 0.003, 0.5 * v, 0.18, [M, wet]); s.start(t); s.stop(t + 0.3);
+      o.frequency.value = 96; env(o, t, 0.003, 0.2 * v, 0.25, [M, wet]); o.start(t); o.stop(t + 0.35);
+    },
     death() {
       if (!A) return; const t = A.currentTime, s = src(white), hp = filt('highpass', 400);
       s.connect(hp); env(hp, t, 0.01, 0.5, 1.6, [M]); s.start(t); s.stop(t + 1.8);
@@ -1529,6 +1892,8 @@ const sfx = (() => {
       hisG.gain.setTargetAtTime(hum ? Math.min(0.4, hum.vg) * 0.06 * lis : 0, t, 0.3);
       if (hum && rumP) rumP.pan.setTargetAtTime(hum.p, t, 0.25);
       if (hum && hisP) hisP.pan.setTargetAtTime(hum.vp, t, 0.3);
+      secG.gain.setTargetAtTime(hum ? Math.min(0.3, hum.sg || 0) * 2.4 * lis : 0, t, 0.4);
+      if (hum && secP) secP.pan.setTargetAtTime(hum.sp || 0, t, 0.4);
       pad.gain.setTargetAtTime(phase >= 2 ? 0 : 0.05 * (1 - intf), t, phase >= 2 ? 3 : 0.8);
       padO[1].frequency.setTargetAtTime(164.8 * (1 - 0.035 * dread), t, 1);
       padO[2].frequency.setTargetAtTime(220.4 * (1 + 0.05 * dread), t, 1);
@@ -1595,7 +1960,7 @@ function start(d) {
   requestAnimationFrame(frame);
 }
 window.claude?.hot?.snapshot?.(() => ({ seed, x: sub.x, y: sub.y, best: S.best, b: beasts.map(b => [b.seg[0].x, b.seg[0].y]) }));
-window.__dive = { S, sub, cam, C, ping, becho_dbg: () => becho, open, update, axis, fallback, get beasts() { return beasts; }, get pings() { return pings; }, get things() { return things; }, get giants() { return giants; }, get ids() { return ids; }, newGiant, spawnGhost, genThings, placeThing, KIND, take, drop, get SRCW() { return SRCW; }, nearC_dbg: () => nearC.map(c => c.kind + '@' + c.x.toFixed(1) + ',' + c.y.toFixed(1)).join(' '), get log() { return log; }, get B() { return B; }, finish, keys, reset, place, newBeast, ear, hist, earAdd, get past() { return past; }, forget() { past = []; try { localStorage.removeItem('simhae-past'); } catch (e) {} }, remember, thingName, get EV() { return EV; }, get TER() { return TER; }, get BTK() { return BTK; }, get BT() { return BT; }, TP, rockfall, wakeTrap, halfW, terrain };
+window.__dive = { S, sub, cam, C, ping, becho_dbg: () => becho, open, update, axis, fallback, get beasts() { return beasts; }, get pings() { return pings; }, get things() { return things; }, get giants() { return giants; }, get ids() { return ids; }, newGiant, spawnGhost, genThings, placeThing, KIND, take, drop, get SRCW() { return SRCW; }, nearC_dbg: () => nearC.map(c => c.kind + '@' + c.x.toFixed(1) + ',' + c.y.toFixed(1)).join(' '), get log() { return log; }, get B() { return B; }, finish, keys, reset, place, newBeast, ear, hist, earAdd, get past() { return past; }, forget() { past = []; try { localStorage.removeItem('simhae-past'); } catch (e) {} }, remember, thingName, get EV() { return EV; }, get TER() { return TER; }, get BTK() { return BTK; }, get BT() { return BT; }, TP, rockfall, wakeTrap, halfW, terrain, get SEC() { return SEC; }, get FOUND() { return FOUND; }, get notes() { return notes; }, found, secStep, cast, los, PLACES };
 window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
 }
 </script>
