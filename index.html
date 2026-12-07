@@ -1613,7 +1613,7 @@ function setupGuard() {
 
 /* ---------- the craft ---------- */
 const keys = new Set(), ptrs = new Map();
-// on a touch screen: a stick wherever the left thumb comes down (it follows if the thumb runs past its edge), a ping
+// on a touch screen: a stick fixed at the lower left (a thumb anywhere on the left half is read from its middle), a ping
 // button for the right thumb (the whole right half pings), and while the box is carried a button to hold to let it go.
 // Sizes in CSS pixels; drawn on the scope, so they glow like everything else on it
 function pads() {
@@ -1909,7 +1909,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b24';
+const BUILD = 'b25';
 const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -2056,7 +2056,7 @@ function draw() {
 function padsDraw(k) {
   const L = pads(), live = [...ptrs.values()], st = live.find(p => p.role === 'stick'), s = L.s * k;
   g.lineWidth = Math.max(1.2, 1.5 * k); g.textAlign = 'center'; g.textBaseline = 'middle';
-  // the stick: a ring where the thumb came down and a dot where it is now; while idle, a faint one where it usually goes
+  // the stick: its ring, always in the same place, and a dot where the thumb is; faint while idle
   const bx = (st ? st.bx : L.gx) * k, by = (st ? st.by : L.gy) * k, R = L.R * k;
   let kx = bx, ky = by;
   if (st) { const dx = (st.x - st.bx) * k, dy = (st.y - st.by) * k, l = Math.hypot(dx, dy), f = l > R ? R / l : 1; kx += dx * f; ky += dy * f; }
@@ -2868,23 +2868,19 @@ wrap.addEventListener('pointerdown', e => {
   S.touch = e.pointerType !== 'mouse';   // whichever was used last: the pads show for touch, and go for a mouse
   if (press()) return;
   const r = crt.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
-  let role = 'mouse';
+  let role = 'mouse', bx = x, by = y;
   if (S.touch) {   // what a touch is for is settled where it comes down
     const L = pads();
     if (S.carry && Math.hypot(x - L.dx, y - L.dy) < L.dr + 16) role = 'drop';
     else if (x >= L.split || Math.hypot(x - L.px, y - L.py) < L.pr + 16) { role = 'ping'; S.pt = S.t; ping(); }
-    else role = 'stick';
+    else { role = 'stick'; bx = L.gx; by = L.gy; }   // the stick stays where it is drawn: the thumb is read from its middle
   }
-  ptrs.set(e.pointerId, { x, y, bx: x, by: y, x0: e.clientX, y0: e.clientY, t0: S.t, dist: 0, role });
+  ptrs.set(e.pointerId, { x, y, bx, by, x0: e.clientX, y0: e.clientY, t0: S.t, dist: 0, role });
 });
 wrap.addEventListener('pointermove', e => {
   const p = ptrs.get(e.pointerId); if (!p) return;
   const r = crt.getBoundingClientRect();
   p.x = e.clientX - r.left; p.y = e.clientY - r.top; p.dist = Math.max(p.dist, Math.hypot(e.clientX - p.x0, e.clientY - p.y0));
-  if (p.role === 'stick') {   // past the edge, the stick comes along, so turning back is as quick as setting off
-    const R = pads().R, dx = p.x - p.bx, dy = p.y - p.by, l = Math.hypot(dx, dy);
-    if (l > R) { p.bx += dx / l * (l - R); p.by += dy / l * (l - R); }
-  }
 });
 const lift = e => {
   const p = ptrs.get(e.pointerId); if (!p) return;
