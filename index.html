@@ -865,7 +865,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b14';
+const BUILD = 'b15';
 const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -962,6 +962,9 @@ function draw() {
 // brackets on what a ping touched, its number once it is identified, a faint pip after that
 function marks(X, Y, k, ppm) {
   g.lineWidth = Math.max(1, k);
+  // the depth readout beside the craft at the right edge (see tape): a label that would run into it goes up above it
+  g.font = `${Math.round(22 * k)}px ${FIG}`;
+  const tagX = SW - Math.round(30 * k) - 12 * k - g.measureText(pad(sub.y)).width - 8 * k, tagY = Math.max(SH * 0.1, Math.min(SH * 0.9, S.sy));
   for (const c of things.concat(giants)) {
     const cx = c.seg ? c.seg[3].x : c.x, cy = c.seg ? c.seg[3].y : c.y, x = X(cx), y = Y(cy);
     if (x < -80 || y < -80 || x > SW + 80 || y > SH + 80) continue;
@@ -977,8 +980,12 @@ function marks(X, Y, k, ppm) {
     g.stroke();
     g.fillStyle = `rgba(${INK},${a * 0.85})`; g.font = `${Math.round(13 * k)}px ${KOR}`; g.textAlign = 'left'; g.textBaseline = 'bottom';
     const txt = c.id ? '접촉 ' + pad2(c.id) + ' · ' + thingName(c) : c.kind === 'ghost' ? (c.solid ? '?' : KIND.ghost.name) : '';
-    const lx = Math.max(40 * k, Math.min(x - s, SW - 52 * k - g.measureText(txt).width));
-    if (txt) g.fillText(txt, lx, y - s - 4 * k);
+    const tw = g.measureText(txt).width;
+    let lx = Math.max(40 * k, Math.min(x - s, SW - 52 * k - tw)), ly = y - s - 4 * k;
+    if (txt && lx + tw > tagX && ly > tagY - 14 * k && ly - 15 * k < tagY + 14 * k) {
+      ly = tagY - 16 * k;
+    }
+    if (txt) g.fillText(txt, lx, ly);
     else for (let i = 0; i < c.need; i++) { const px = x - s + i * 7 * k, py = y - s - 9 * k; if (i < c.got) g.fillRect(px, py, 4 * k, 4 * k); else g.strokeRect(px, py, 4 * k, 4 * k); }
   }
 }
