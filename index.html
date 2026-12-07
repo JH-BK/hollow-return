@@ -36,7 +36,7 @@ const C = {
   ps: 42, range: 46, cd: 1.4, rays: 600, fade: 1.8, hold: 7, nzFar: 45,
   hearPing: 150, hearBump: 30, callSpeed: 55,
   hunt: 5.0, chase: 3.9, drift: 2.2, roam: 1.0, search: 2.0, rockK: 0.5,
-  sense: 6, senseStill: 3.6, eng: 36, engMin: 0.9, catchR: 2.0, searchT: 7, leash: 140, segN: 11, segGap: 1.25, jumpMin: 60,
+  sense: 6, senseStill: 3.6, eng: 26, engMin: 0.9, catchR: 2.0, searchT: 7, leash: 140, segN: 11, segGap: 1.25, jumpMin: 60,
 };
 
 /* ---------- noise and the trench ---------- */
@@ -1682,7 +1682,7 @@ function stepSub(dt) {
     }
   }
 }
-// how far the engine carries: nothing at a crawl, some 36 m flat out; close to boiling water the hiss covers most of
+// how far the engine carries: nothing at a crawl, some 26 m flat out (about the width of a phone screen); close to boiling water the hiss covers most of
 // it, and in the hollow it stays in the hollow
 function engR() {
   const sp = Math.hypot(sub.vx, sub.vy);
@@ -1920,7 +1920,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b27';
+const BUILD = 'b28';
 const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
