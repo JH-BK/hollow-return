@@ -64,7 +64,9 @@ let N = mkNoise(1), seed = 1;
 // string of wide chambers on narrow throats), slope (long sloping galleries, back and forth), abyss (a void wider than
 // a ping reaches, spires standing in it, pits in its floor). VAR, the shaft only: plain | canyon (narrow, tight bends) |
 // maze (worm tunnels either side). BIO, the ground: rock (bare and broken), vent (hot springs: chimneys, and a hiss
-// that hides the engine), silt (soft and smooth: a knock raises a cloud no ping goes through)
+// that hides the engine), silt (soft and lumpy: a knock raises a cloud no ping goes through), basalt (columns standing
+// in the walls: hard, so a knock rings out and carries), bone (pitted walls, the remains of large things, and the
+// long ones come by twice as often). Neither the ground nor what lies on it copies a secret place (the ribs, the wall)
 let SITE = 'shaft', VAR = 'plain', BIO = 'rock', MIS = 'get', FK = 0, EV = { cur: null, rock: null, sos: null };
 // this dive's secrets (see the secrets section): what each one cuts out of the rock is opened here, inside its box
 let SEC = [];
@@ -74,11 +76,33 @@ const lerp = (a, b, t) => a + (b - a) * t;
 // a variant holds from a little below the surface to a little above the floor, so the start and the cave stay the same
 const chs = y => sstep(30, 75, y) * (1 - sstep(SRC_Y - 85, SRC_Y - 48, y));
 // how the ground breaks: wall roughness at two scales, how often and how far a side pocket opens
+// and the grain of its face at the craft's own scale (st, ga, fa: see grain)
 const BIOS = {
-  rock: { wa: 3.0, wf: 0.12, wb: 0.45, wf2: 0.31, cvT: 0.22, ca: 55 },
-  vent: { wa: 2.3, wf: 0.16, wb: 0.75, wf2: 0.4, cvT: 0.25, ca: 46 },
-  silt: { wa: 1.5, wf: 0.05, wb: 0.1, wf2: 0.2, cvT: 0.3, ca: 38 },
+  rock: { wa: 3.0, wf: 0.12, wb: 0.45, wf2: 0.31, cvT: 0.22, ca: 55, st: 'crag', ga: 0.5, fa: 0.2 },
+  vent: { wa: 2.3, wf: 0.16, wb: 0.75, wf2: 0.4, cvT: 0.25, ca: 46, st: 'knob', ga: 0.45, fa: 0.18 },
+  silt: { wa: 1.5, wf: 0.05, wb: 0.1, wf2: 0.2, cvT: 0.3, ca: 38, st: 'knob', ga: 0.25, fa: 0.1 },
+  basalt: { wa: 2.0, wf: 0.1, wb: 0.2, wf2: 0.3, cvT: 0.26, ca: 44, st: 'col', ga: 0.8, fa: 0.05 },
+  bone: { wa: 2.6, wf: 0.13, wb: 0.5, wf2: 0.3, cvT: 0.24, ca: 50, st: 'pore', ga: 0.6, fa: 0.15 },
 };
+// the grain of the rock face, a few metres across, so that no wall reads as one smooth line. It comes and goes: some
+// reaches stay smooth, some are broken (m). fa: a light roughness everywhere; st and ga: the ground's own kind of
+// break and how far it stands out
+const hh = (i, j) => { const q = Math.sin(i * 127.1 + j * 311.7 + seed * 0.731) * 43758.5453; return q - Math.floor(q); };
+function grain(x, y) {
+  const B = BI, m = 0.3 + 0.7 * sstep(-0.15, 0.35, N(x * 0.035 + 71.3, y * 0.035 + 19.9));
+  const fine = B.fa * m * (N(x * 0.55 + 17.3, y * 0.55 + 5.1) + 0.35 * N(x * 1.2 + 3.7, y * 1.2 + 61.3));
+  switch (B.st) {
+    case 'crag': { const n = N(x * 0.3 + 8.8, y * 0.3 + 2.2); return fine + B.ga * m * (Math.sqrt(n * n + 0.004) * 2.4 - 0.5); }   // broken: ridges where the noise turns
+    case 'knob': return fine - B.ga * m * Math.max(0, N(x * 0.4 + 4.4, y * 0.4 + 9.9)) * 2.2;   // lumps, rounded
+    case 'col': {   // upright columns side by side, each broken off at its own heights: straight faces and square steps
+      const u = x / 1.7, i = Math.floor(u), f = u - i;
+      const off = q => { const v = y / 6.5 + hh(q, 0) * 3, j = Math.floor(v); return lerp(hh(q, j), hh(q, j + 1), sstep(0.72, 1, v - j)) - 0.5; };
+      return fine + B.ga * 2 * (0.5 + 0.5 * m) * lerp(off(i), off(i + 1), sstep(0.62, 1, f));
+    }
+    case 'pore': return fine + B.ga * m * (sstep(0.2, 0.42, N(x * 0.6 + 6.6, y * 0.6 + 3.1)) * 1.6 - 0.15);   // pitted, like bone broken open
+  }
+  return fine;
+}
 let BI = BIOS.rock;
 
 /* ---------- the place: tubes (a centre line, a half-width at each point), rooms, spires, caves ---------- */
@@ -305,7 +329,7 @@ function terrain(x, y) {
   if (y < 0) return y;
   const q = cellAt(x, y);
   if (!q) return -44;
-  const B = BI, wn = B.wa * N(x * B.wf, y * B.wf) + B.wb * N(x * B.wf2 + 40.5, y * B.wf2 + 3.3);
+  const B = BI, wn = B.wa * N(x * B.wf, y * B.wf) + B.wb * N(x * B.wf2 + 40.5, y * B.wf2 + 3.3) + grain(x, y);
   let o = -60, dc = 1e9;
   for (const g of q.s) {   // the nearest tube wins; a segment whose box is already too far to beat it is passed over
     const lb = Math.max(g.x0 - x, x - g.x1, g.y0 - y, y - g.y1, 0);
@@ -391,29 +415,38 @@ function los(ax, ay, bx, by) {
 
 /* ---------- things down there: identified by echo, logged by number ---------- */
 const KIND = {
-  vent: { name: '열수구', need: 2, r: 3.6, clr: 1.2, base: 3.6 },
-  chimney: { name: '굴뚝', need: 2, r: 8, clr: 1.4, base: 7.8 },
-  pillars: { name: '기둥열', need: 2, r: 5.6, clr: 1.2, base: 3.4 },
-  frame: { name: '구조물', need: 3, r: 5, clr: 5.2 },
-  ring: { name: '고리', need: 3, r: 4.4, clr: 4.6 },
-  cable: { name: '케이블', need: 2, r: 10, clr: 1.2 },
-  claw: { name: '긁힌 자국', need: 2, r: 5, clr: 0 },
-  wreck: { name: '탐사정 잔해', need: 3, r: 4.2, clr: 1.4, base: 2.6, wall: true },
-  giant: { name: '대형 생물', need: 2, r: 5, clr: 0 },
-  bell: { name: '부유체', need: 2, r: 6, clr: 0 },
-  ghost: { name: '식별 불가', need: 99, r: 1.8, clr: 2.4 },
-  cache: { name: '상자', need: 2, r: 1.3, clr: 1.0, base: 1.0 },
-  sos: { name: '구조 부표', need: 2, r: 1.3, clr: 0 },
-  tow: { name: '조난정', need: 2, r: 1.6, clr: 0 },
+  vent: { name: '열수구', r: 3.6, clr: 1.2, base: 3.6 },
+  chimney: { name: '굴뚝', r: 8, clr: 1.4, base: 7.8 },
+  pillars: { name: '기둥열', r: 5.6, clr: 1.2, base: 3.4 },
+  frame: { name: '구조물', r: 5, clr: 5.2, base: 2.95 },
+  ring: { name: '고리', r: 4.4, clr: 4.6, base: 4.2 },
+  cable: { name: '케이블', r: 10, clr: 1.2 },
+  claw: { name: '긁힌 자국', r: 5, clr: 0 },
+  wreck: { name: '탐사정 잔해', r: 4.2, clr: 1.4, base: 2.6, wall: true },
+  giant: { name: '대형 생물', r: 5, clr: 0 },
+  bell: { name: '부유체', r: 6, clr: 0 },
+  ghost: { name: '식별 불가', r: 1.8, clr: 2.4 },
+  cache: { name: '상자', r: 1.3, clr: 1.0, base: 1.0 },
+  sos: { name: '구조 부표', r: 1.3, clr: 0 },
+  tow: { name: '조난정', r: 1.6, clr: 0 },
   // a secret: something very large that goes by (see the secrets section)
-  pass: { name: '지나가는 것', need: 2, r: 7, clr: 0 },
+  pass: { name: '지나가는 것', r: 7, clr: 0 },
+  column: { name: '쓰러진 기둥', r: 5, clr: 0.6, base: 0.95 },
+  steps: { name: '계단', r: 6, clr: 1.2, base: 2.65 },
+  skull: { name: '두개골', r: 5.4, clr: 1.4, base: 2.65 },
+  spine: { name: '등뼈', r: 6.8, clr: 1.2, base: 2.4 },
+  eggs: { name: '알 무더기', r: 4.2, clr: 1.2, base: 2.05 },
 };
 // what each ground has to show, shallow, middle and deep
 const SETS = {
-  rock: [['pillars', 'vent', 'cable'], ['pillars', 'frame', 'ring', 'cable'], ['frame', 'ring', 'wreck', 'wreck']],
-  vent: [['vent', 'chimney', 'vent'], ['chimney', 'vent', 'frame', 'pillars'], ['chimney', 'ring', 'wreck', 'vent']],
-  silt: [['claw', 'pillars', 'ring'], ['claw', 'frame', 'ring', 'cable'], ['claw', 'wreck', 'wreck', 'frame']],
+  rock: [['pillars', 'vent', 'cable'], ['pillars', 'frame', 'ring', 'cable', 'column'], ['frame', 'ring', 'wreck', 'wreck', 'steps']],
+  vent: [['vent', 'chimney', 'vent'], ['chimney', 'vent', 'frame', 'pillars', 'eggs'], ['chimney', 'ring', 'wreck', 'vent', 'eggs']],
+  silt: [['claw', 'pillars', 'ring'], ['claw', 'frame', 'ring', 'cable', 'skull'], ['claw', 'wreck', 'wreck', 'frame', 'spine']],
+  basalt: [['pillars', 'column', 'cable'], ['column', 'steps', 'pillars', 'ring'], ['steps', 'column', 'wreck', 'frame']],
+  bone: [['spine', 'skull', 'claw'], ['spine', 'skull', 'eggs', 'cable'], ['skull', 'spine', 'wreck', 'eggs']],
 };
+// what goes there instead when none of those finds room (a vent, or claw marks, will fit almost anywhere)
+const FALLB = { rock: 'vent', vent: 'vent', silt: 'claw', basalt: 'pillars', bone: 'claw' };
 let things = [], nearC = [], giants = [], nextC = 30, giantAt = 70, ids = 0, crng = rng(1), log = [], SRCW = null, B = null;
 const pad2 = n => String(Math.max(0, n | 0)).padStart(2, '0');
 // what is left of an earlier dive goes by that dive's number; so does the one that is not there, once it is known
@@ -435,12 +468,14 @@ function sdThing(c, x, y) {
       for (let i = 0; i < 4; i++) { const h = [4.5, 6, 3, 5][i], py = Math.max(2.8 - h, Math.min(2.8, ly)); d = Math.min(d, Math.hypot(lx - (i - 1.5) * 2.5, ly - py) - 0.5); }
       return d;
     }
-    case 'frame': {
-      if (ly > 1.5 && Math.abs(lx) < 1.3) return 0.6;   // a doorway in the lower edge
-      const bx = Math.abs(lx) - 4.2, by = Math.abs(ly) - 2.6;
-      return Math.abs(Math.hypot(Math.max(bx, 0), Math.max(by, 0)) + Math.min(Math.max(bx, by), 0)) - 0.35;
+    case 'frame':   // a square frame standing on its lower edge, a doorway left open in it
+      return Math.min(dSeg(lx, ly, -4.2, -2.6, 4.2, -2.6), dSeg(lx, ly, -4.2, -2.6, -4.2, 2.6), dSeg(lx, ly, 4.2, -2.6, 4.2, 2.6),
+        dSeg(lx, ly, -4.2, 2.6, -1.3, 2.6), dSeg(lx, ly, 1.3, 2.6, 4.2, 2.6)) - 0.35;
+    case 'ring': {   // a ring standing on edge, with a gap in its side: past the gap, the nearest of its two ends
+      const a = Math.atan2(ly, lx);
+      if (Math.abs(a) >= 0.42) return Math.abs(Math.hypot(lx, ly) - 3.8) - 0.4;
+      return Math.hypot(lx - 3.8 * Math.cos(0.42), Math.abs(ly) - 3.8 * Math.sin(0.42)) - 0.4;
     }
-    case 'ring': return Math.abs(Math.atan2(ly, lx)) < 0.42 ? 0.6 : Math.abs(Math.hypot(lx, ly) - 3.8) - 0.4;
     case 'cable': {   // from the rock above, down to a weight that hangs clear
       const t = Math.max(-c.L / 2, Math.min(c.L / 2 - 1.6, dy));
       return Math.min(Math.hypot(dx, dy - t) - 0.32, Math.max(Math.abs(dx) - 0.9, Math.abs(dy - c.L / 2 + 0.8) - 0.8));
@@ -449,7 +484,47 @@ function sdThing(c, x, y) {
     case 'cache': return Math.max(Math.abs(lx), Math.abs(ly)) - 0.9;
     case 'tow': return (Math.abs(lx) * 2.4 + Math.abs(ly) * 3.6 - 4.6) / 4.33;   // our own shape, smaller
     case 'ghost': return (Math.abs(lx) * 2.4 + Math.abs(ly) * 3.6 - 4.6) / 4.33;
-    case 'sos': { const t = Math.max(-0.8, Math.min(0.8, ly)); return Math.hypot(lx, ly - t) - 0.5; }
+    case 'sos': {   // the buoy, and the line that moors it to the rock
+      const t = Math.max(-0.8, Math.min(0.8, ly));
+      let d = Math.hypot(lx, ly - t) - 0.5;
+      if (c.ax || c.ay) d = Math.min(d, dSeg(lx, ly, 0, 0, c.ax, c.ay) - 0.14);
+      return d;
+    }
+    case 'column': {   // a fallen column, broken in two where it struck, the far half come to rest tilted on its end
+      const x = c.mir ? -lx : lx;
+      let d = 1e9;
+      for (const [cx, cy, a, h] of [[-2.2, 0, 0, 2.3], [2.45, -0.3, -0.22, 2.0]]) {
+        const px = x - cx, py = ly - cy, ca = Math.cos(a), sa = Math.sin(a), qx = px * ca + py * sa, qy = -px * sa + py * ca;
+        d = Math.min(d, Math.max(sdBox(qx, qy, h, 0.82), Math.abs(qx) + Math.abs(qy) - h - 0.5));   // cut square, the corners worn off
+      }
+      return d;
+    }
+    case 'steps': {   // square steps climbing to one side, whether the rock broke so or was cut
+      const x = c.mir ? -lx : lx;
+      let d = 1e9;
+      for (let i = 0; i < 6; i++) { const x0 = -5 + i * 1.6, yt = 2.6 - (i + 1) * 0.8; d = Math.min(d, sdBox(x - (x0 + 5) / 2, ly - (yt + 2.6) / 2, (5 - x0) / 2, (2.6 - yt) / 2)); }
+      return d;
+    }
+    case 'skull': {   // a skull longer than the craft, seen side on: a rounded back, a long snout, the eye a notch in
+      // its brow, a few teeth, and the lower jaw dropped open on the floor
+      const x = c.mir ? -lx : lx;
+      const cran = (Math.hypot((x + 1.4) / 2.9, (ly + 0.3) / 2.4) - 1) * 2.4;
+      const snout = Math.max(ly - 0.6, x - 4.7, (x - 0.5) * 0.253 - (ly + 1.4) * 0.967, -0.5 - x);
+      let d = Math.max(Math.min(cran, snout), 0.95 - Math.hypot(x - 1.1, ly + 1.75));
+      d = Math.min(d, dSeg(x, ly, -0.9, 1.3, 4.4, 2.3) - 0.35);
+      for (const t of [1.6, 2.6, 3.6]) d = Math.min(d, dSeg(x, ly, t, 0.6, t + 0.1, 1.15) - 0.12);
+      return d;
+    }
+    case 'spine': {   // a backbone lying along the floor, sagging: a row of knuckles, each with its spur raked back
+      const x = c.mir ? -lx : lx;
+      let d = 1e9;
+      for (let i = 0; i < 7; i++) {
+        const bx = -5.4 + i * 1.8, by = 1.6 + 0.3 * Math.sin(i * 0.9 + 0.4), h = 1.9 - Math.abs(i - 2) * 0.18;
+        d = Math.min(d, sdBox(x - bx, ly - by, 0.62, 0.45) - 0.15, dSeg(x, ly, bx, by - 0.5, bx + 0.6, by - h) - 0.17);
+      }
+      return d;
+    }
+    case 'eggs': { let d = 1e9; for (const [ex, ey, er] of c.eg) d = Math.min(d, Math.hypot(lx - ex, (ly - ey) * 0.85) - er); return d; }   // a heap of them, a little taller than round
     default: return Math.hypot(dx, dy) - c.r;
   }
 }
@@ -459,9 +534,17 @@ function clawCut(c, x, y) {
   for (const s of c.cuts) o = Math.max(o, s[4] - dSeg(x, y, s[0], s[1], s[2], s[3]));
   return o;
 }
+function sdBox(px, py, hx, hy) { const qx = Math.abs(px) - hx, qy = Math.abs(py) - hy; return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0); }
 function mkThing(kind, x, y, rot) {
   const K = KIND[kind];
-  return { kind, x, y, r: K.r, need: K.need, got: 0, id: 0, rot, cs: Math.cos(rot), sn: Math.sin(rot), solid: true, seen: -99, lab: -99, gone: 0, ph: Math.random() * 6 };
+  let eg = null;
+  if (kind === 'eggs') {   // a bottom row of four, three on those, one on top
+    eg = [];
+    for (const ex of [-2.7, -0.9, 0.9, 2.7]) { const er = 0.85 + Math.random() * 0.22; eg.push([ex + (Math.random() - 0.5) * 0.4, 2.0 - er / 0.85, er]); }
+    for (const ex of [-1.8, 0, 1.8]) { const er = 0.78 + Math.random() * 0.2; eg.push([ex + (Math.random() - 0.5) * 0.4, -0.55 - Math.random() * 0.2, er]); }
+    eg.push([(Math.random() - 0.5) * 1.2, -2.0, 0.72]);
+  }
+  return { kind, x, y, r: K.r, cov: 0, id: 0, rot, eg, mir: Math.random() < 0.5, cs: Math.cos(rot), sn: Math.sin(rot), solid: true, seen: -99, lab: -99, gone: 0, ph: Math.random() * 6 };
 }
 // clear of every way through, and if it stands on something, set down on the floor below or against the wall beside.
 // Beside the way down at about depth y0, or with tb, beside that tube at about y0 metres along it
@@ -477,21 +560,51 @@ function placeThing(kind, y0, spread = 30, prev = null, tb = null) {
     if (kind === 'cable') { if (!hang(x, y)) continue; return true; }
     if (kind === 'claw') { if (!scratch(x, y, side)) continue; return true; }
     if (terrain(x, y) < K.r * 0.5) continue;
-    if (K.base) {
-      let set = false;
-      for (let i = 0; i < 40 && !set; i++) { if (terrain(x, y + K.base) <= 0) set = true; else y += 0.5; }
-      if (!set && K.wall) {   // only a wreck may lie against a wall; a vent or a column sideways reads as a ledge
-        rot = -side * Math.PI / 2 + rot;
-        for (let i = 0; i < 40 && !set; i++) { if (terrain(x + side * K.base, y) <= 0) set = true; else x += side * 0.5; }
-      }
-      if (!set) continue;
-    }
     const c = mkThing(kind, x, y, rot);
-    if (!fits(c, K.clr, prev)) continue;
+    if (K.base && !settle(c, 25)) {
+      if (!K.wall) continue;   // only a wreck may lie against a wall; a vent or a column sideways reads as a ledge
+      c.x = x; c.y = y; turn(c, -side * Math.PI / 2 + rot);
+      if (!settle(c, 25)) continue;
+    }
+    if (!fits(c, K.base ? 0 : K.clr, prev)) continue;
     if (prev) { c.prev = prev.n; c.pT = S.t + 4 + crng() * 6; }
     things.push(c); return true;
   }
   return false;
+}
+const PF = new Map();
+function turn(c, rot) { c.rot = rot; c.cs = Math.cos(rot); c.sn = Math.sin(rot); }
+// Nothing that stands floats. A thing is let down along its own down (so a wreck turned on its side goes against the
+// wall) until some part of its underside meets the rock, and sunk a little into it. It must then rest on enough of its
+// underside (not hang out over a drop), and not be buried more than a little (not half inside the wall)
+function settle(c, maxD, loose) {
+  const pk = c.kind === 'eggs' ? null : c.kind + (c.mir ? '-' : '+');
+  if (!c.pf && pk && PF.has(pk)) c.pf = PF.get(pk);
+  if (!c.pf) {   // its underside and its body, in its own frame, once (once for every thing of that shape)
+    const R = c.r + 0.5, low = [], body = [];
+    for (let u = -R; u <= R; u += 0.4) {
+      let v0 = null;
+      for (let v = -R; v <= R; v += 0.2) if (sdThing(c, c.x + u * c.cs - v * c.sn, c.y + u * c.sn + v * c.cs) < 0) { v0 = v; if (Math.round(v * 5) % 2 === 0) body.push([u, v]); }
+      if (v0 !== null) low.push([u, v0]);
+    }
+    c.pf = { low, body };
+    if (pk) PF.set(pk, c.pf);
+  }
+  const { low, body } = c.pf;
+  if (!low.length) return false;
+  const dx = -c.sn, dy = c.cs, at = (u, v, t) => terrain(c.x + u * c.cs - v * c.sn + dx * t, c.y + u * c.sn + v * c.cs + dy * t);
+  const mid = low.reduce((a, b) => Math.abs(b[0]) < Math.abs(a[0]) ? b : a);
+  let tm = 0;   // the middle of the underside, alone, first: nothing else can meet the rock much later than it
+  while (tm < maxD && at(mid[0], mid[1] + 0.05, tm) > 0) tm += 0.15;
+  if (tm >= maxD) return false;
+  let t = 0;
+  while (t < tm && !low.some(([u, v]) => at(u, v + 0.05, t) <= 0)) t += 0.15;
+  t += 0.15;
+  if (loose) { c.x += dx * t; c.y += dy * t; c.sf = null; return true; }
+  if (low.filter(([u, v]) => at(u, v + 0.9, t) <= 0).length < low.length * 0.3) return false;
+  if (body.filter(([u, v]) => at(u, v, t) < -0.25).length > body.length * 0.2) return false;
+  c.x += dx * t; c.y += dy * t; c.sf = null;
+  return true;
 }
 // nothing across the kept way of any tube, nor in a cave (the caves hold what signals), nor on another thing, nor in a
 // secret place (what an earlier dive left may lie there), nor across the way round a rockfall
@@ -550,7 +663,7 @@ function genThings() {
   while (nextC < Math.min(sub.y + 130, SRC_Y - 25)) {
     const y0 = nextC, S3 = SETS[BIO], set = y0 < 120 ? S3[0] : y0 < 300 ? S3[1] : S3[2];
     nextC += 50 + crng() * 30;
-    placeThing(set[(crng() * set.length) | 0], y0) || placeThing('vent', y0);
+    placeThing(set[(crng() * set.length) | 0], y0) || placeThing(FALLB[BIO], y0) || placeThing('vent', y0);
   }
   if (things.length > 60) things = things.filter(c => c.y > sub.y - 250 || c.tb);
   nearC = things.filter(c => (c.solid || c.carve) && Math.abs(c.y - sub.y) < 75 + c.r && Math.abs(c.x - sub.x) < 80 + c.r);
@@ -563,11 +676,69 @@ function sideThings() {
     for (let i = n0; i < things.length; i++) things[i].tb = true;
   }
 }
-function hitThing(c) {
+// A thing is known by how much of it has been seen, not by how often: its outline is cut into patches (SC across),
+// only those that could be seen from somewhere count (a base sunk in the floor, a side against the wall or the inside
+// of a ring's far bend can never be), and once IDK of those have been lit by pings, from wherever and over however
+// many, it is known. A ping that lights nothing new of it adds nothing
+const SC = 0.6, IDK = 0.6;
+function surf(c) {   // the patches, once, in the thing's own frame so that it can move
+  if (c.sf) return c.sf;
+  const R = (c.kind === 'sos' ? 1.3 : c.r) + 1.5, f = c.carve ? (x, y) => open(x, y) : (x, y) => sdThing(c, x, y), st = c.carve ? 0.25 : 0.2, P = new Map();
+  for (let v = -R; v <= R; v += st) for (let u = -R; u <= R; u += st) {
+    if (c.carve && Math.hypot(u, v) > c.r) continue;
+    const x = c.x + u * c.cs - v * c.sn, y = c.y + u * c.sn + v * c.cs;
+    if (Math.abs(f(x, y)) > st * 0.6) continue;
+    const h = 0.1, gx = f(x + h, y) - f(x - h, y), gy = f(x, y + h) - f(x, y - h), gl = Math.hypot(gx, gy);
+    if (gl < 1e-6) continue;
+    const key = Math.floor(u / SC) + ',' + Math.floor(v / SC), q = P.get(key) || { u: 0, v: 0, nx: 0, ny: 0, k: 0 };
+    q.u += u; q.v += v; q.nx += (gx * c.cs + gy * c.sn) / gl; q.ny += (-gx * c.sn + gy * c.cs) / gl; q.k++; P.set(key, q);
+  }
+  const keys = new Map();
+  for (const [key, q] of P) {
+    const u = q.u / q.k, v = q.v / q.k, nl = Math.hypot(q.nx, q.ny) || 1, nx = q.nx / nl, ny = q.ny / nl;
+    const x = c.x + u * c.cs - v * c.sn, y = c.y + u * c.sn + v * c.cs, wx = nx * c.cs - ny * c.sn, wy = nx * c.sn + ny * c.cs;
+    let ok = false;
+    for (const da of [0, 0.5, -0.5, 1.0, -1.0]) {   // open water 10 m off along some line out of it: something could be there to hear
+      const ex = wx * Math.cos(da) - wy * Math.sin(da), ey = wx * Math.sin(da) + wy * Math.cos(da);
+      let t = 0.35;
+      while (t < 10 && open(x + ex * t, y + ey * t) > 0.05) t += 0.3;
+      if (t >= 10) { ok = true; break; }
+    }
+    if (ok) keys.set(key, { u, v, nx, ny });
+  }
+  return (c.sf = { keys, seen: new Set() });
+}
+function identify(c) {
+  c.id = ++ids; c.lab = S.t; log.push(thingName(c)); sfx.chime();
+  if (c.kind === 'sos' && EV.sos) EV.sos.done = true;
+}
+// a ping's returns off a thing: [x, y, r, ...] where its rays ended on it, each lighting r around it, from (ox, oy).
+// Only the faces turned toward the ping are lit, so a thin thing is not seen through
+function hitThing(c, pts, ox, oy) {
   c.seen = S.t;
   if (c.kind === 'ghost') { if (!c.self && !c.gone) c.gone = S.t + 0.7; return; }
   if (c.id) return;
-  if (++c.got >= c.need) { c.id = ++ids; c.lab = S.t; log.push(thingName(c)); sfx.chime(); if (c.kind === 'sos' && EV.sos) EV.sos.done = true; } else sfx.blip();
+  const F = surf(c);
+  let add = 0;
+  for (let i = 0; i < pts.length; i += 3) {
+    const dx = pts[i] - c.x, dy = pts[i + 1] - c.y, r = pts[i + 2], u = dx * c.cs + dy * c.sn, v = -dx * c.sn + dy * c.cs;
+    const sx = ox - pts[i], sy = oy - pts[i + 1], su = sx * c.cs + sy * c.sn, sv = -sx * c.sn + sy * c.cs;
+    const iu = Math.floor(u / SC), iv = Math.floor(v / SC), m = Math.ceil(r / SC) + 1;
+    for (let a = -m; a <= m; a++) for (let b = -m; b <= m; b++) {
+      const key = (iu + a) + ',' + (iv + b), q = F.keys.get(key);
+      if (!q || F.seen.has(key) || Math.hypot(q.u - u, q.v - v) > r + SC * 0.5 || q.nx * su + q.ny * sv <= 0) continue;
+      F.seen.add(key); add++;
+    }
+  }
+  c.cov = F.seen.size / Math.max(1, F.keys.size);
+  if (c.cov >= IDK) identify(c); else if (add) sfx.blip();
+}
+// the long ones and the bells: the same, by how much of their length (a bell: of its dome) a ping has touched
+function hitLong(c, j, n) {
+  if (c.id) return;
+  (c.sn2 = c.sn2 || new Set()).add(j);
+  c.cov = c.sn2.size / n;
+  if (c.cov >= IDK) identify(c);
 }
 // something large and slow that passes by, early on: a long one that rises past, or a bell that drifts and pulses
 const gR = j => 2.6 * (1 - j / 14) + 0.7, pR = j => 4.4 * (1 - j / 28) + 1.0;
@@ -575,7 +746,7 @@ const besideW = (y, sd) => Math.min(16, Math.max(5, halfW(y, sd) * 0.55));
 function newGiant(first) {
   const side = Math.random() < 0.5 ? -1 : 1, y = sub.y + 48, x = axis(y) + side * besideW(y, side), seg = [], bell = !first && Math.random() < 0.5;
   for (let i = 0; i < (bell ? 6 : 14); i++) seg.push({ x, y: y + i * 2.2 });
-  giants.push({ kind: bell ? 'bell' : 'giant', seg, side, vy: bell ? -0.7 : -1.4, need: 2, got: 0, id: 0, seen: -99, lab: -99, flee: false, ph: Math.random() * TAU, r: bell ? 6 : 5, gap: bell ? 1.6 : 2.2 });
+  giants.push({ kind: bell ? 'bell' : 'giant', seg, side, vy: bell ? -0.7 : -1.4, cov: 0, id: 0, seen: -99, lab: -99, flee: false, ph: Math.random() * TAU, r: bell ? 6 : 5, gap: bell ? 1.6 : 2.2 });
 }
 function stepGiant(c, dt) {
   const h = c.seg[0], bell = c.kind === 'bell', dx = h.x - sub.x, dy = h.y - sub.y, d = Math.hypot(dx, dy);
@@ -689,6 +860,7 @@ function setupMission() {
     const x = real.x - (SRCW.x - real.x), y = real.fl(x) - 1.5;
     TOW = { x, y, vx: 0, vy: 0, on: false, lost: false, armed: false, hold: 0 };
     things.push(TOW.c = mkThing('tow', x, y, 0));
+    if (settle(TOW.c, 6, true)) { TOW.x = TOW.c.x; TOW.y = TOW.c.y; }
     SIG.push({ x, y, real: true, sos: true, t: S.t + 3 });
   }
 }
@@ -824,6 +996,8 @@ function boxStep() {
   if (sub.y < 3) finish(MIS === 'save' ? (TOW && TOW.on ? 'won' : 'out') : S.carry ? 'won' : 'out');
 }
 // the craft in tow: on a line, it follows; against rock it knocks, and the thing hears the knock
+// the craft to tow, its outline: corners and the middles of its sides
+const TOWP = [[0, 1.28], [0, -1.28], [1.92, 0], [-1.92, 0], [0.96, 0.64], [-0.96, 0.64], [0.96, -0.64], [-0.96, -0.64]];
 function towStep(dt) {
   const T = TOW;
   if (T.lost) return;
@@ -833,11 +1007,12 @@ function towStep(dt) {
   } else T.vy += 0.25 * dt;   // let go, it settles
   const dm = Math.exp(-1.6 * dt); T.vx *= dm; T.vy *= dm;
   T.x += T.vx * dt; T.y += T.vy * dt;
-  for (let it = 0; it < 3; it++) {   // (the rock only: it is a thing itself)
-    const o = terrain(T.x, T.y);
-    if (o >= 1.2) break;
-    const h = 0.15, gx = (terrain(T.x + h, T.y) - terrain(T.x - h, T.y)) / (2 * h), gy = (terrain(T.x, T.y + h) - terrain(T.x, T.y - h)) / (2 * h), gl = Math.hypot(gx, gy) || 1, nx = gx / gl, ny = gy / gl;
-    T.x += nx * Math.min(1.5, (1.2 - o) / gl); T.y += ny * Math.min(1.5, (1.2 - o) / gl);
+  for (let it = 0; it < 3; it++) {   // against the rock only (it is a thing itself), by its own outline, so it comes to rest on it
+    let o = 1e9, px = 0, py = 0;
+    for (const [u, v] of TOWP) { const q = terrain(T.x + u, T.y + v); if (q < o) { o = q; px = T.x + u; py = T.y + v; } }
+    if (o >= 0.05) break;
+    const h = 0.15, gx = (terrain(px + h, py) - terrain(px - h, py)) / (2 * h), gy = (terrain(px, py + h) - terrain(px, py - h)) / (2 * h), gl = Math.hypot(gx, gy) || 1, nx = gx / gl, ny = gy / gl;
+    T.x += nx * Math.min(1.5, (0.05 - o) / gl); T.y += ny * Math.min(1.5, (0.05 - o) / gl);
     const vn = T.vx * nx + T.vy * ny;
     if (vn < 0) {
       T.vx -= nx * vn * 1.3; T.vy -= ny * vn * 1.3;
@@ -853,7 +1028,7 @@ function towStep(dt) {
   }
 }
 // what this dive turned out to be, by name; a name never met before is marked once
-const CN = { fork: '갈래 해구', rooms: '큰 방', slope: '비탈 갱도', abyss: '열린 심연', canyon: '좁은 협곡', maze: '동굴 미로', vent: '열수 지대', silt: '퇴적층',
+const CN = { fork: '갈래 해구', rooms: '큰 방', slope: '비탈 갱도', abyss: '열린 심연', canyon: '좁은 협곡', maze: '동굴 미로', vent: '열수 지대', silt: '퇴적층', basalt: '주상 절리', bone: '뼈 무덤',
   fast: '빠른 것', keen: '귀 밝은 것', pair: '두 마리', still: '숨죽인 것', guard: '지키는 것', mimic: '흉내 내는 것', cur: '해류', rock: '낙석', sos: '구조 신호', fake: '가짜 신호' };
 let seen = new Set();
 try { seen = new Set(JSON.parse(localStorage.getItem('simhae-seen') || '[]')); } catch (e) {}
@@ -884,7 +1059,7 @@ function phaseStep() {
   boxStep();
   sosStep();
   secStep();
-  if (S.phase === 0 && sub.y > giantAt) { giantAt += 140 + Math.random() * 60; newGiant(!S.g1); S.g1 = true; }
+  if (S.phase === 0 && sub.y > giantAt) { giantAt += BIO === 'bone' ? 70 + Math.random() * 35 : 140 + Math.random() * 60; newGiant(!S.g1); S.g1 = true; }
   if (S.phase === 1 && S.t >= S.oddT) {
     S.oddT = S.t + (7 + Math.random() * 9) * Math.max(0.45, 1.25 - S.dread);
     const r = Math.random();
@@ -924,7 +1099,7 @@ function roll(f) {
   const pick = w => { let q = r() * w.reduce((a, b) => a + b[1], 0); for (const [k, v] of w) if ((q -= v) < 0) return k; return w[0][0]; };
   SITE = f.site || (first ? 'shaft' : pick([['shaft', 24], ['fork', 20], ['rooms', 19], ['slope', 18], ['abyss', 19]]));
   VAR = f.var || (SITE === 'shaft' && !first ? pick([['plain', 1], ['canyon', 1], ['maze', 1]]) : 'plain');
-  BIO = f.bio || (first ? 'rock' : pick([['rock', 4], ['vent', 3], ['silt', 3]])); BI = BIOS[BIO];
+  BIO = f.bio || (first ? 'rock' : pick([['rock', 4], ['vent', 3], ['silt', 3], ['basalt', 3], ['bone', 3]])); BI = BIOS[BIO];
   // every dive is the same task, to bring up what calls from below: the box, or a craft to tow. Any dive may have
   // false calls besides, one or two, and only one call is ours
   MIS = f.mis === 'save' || f.mis === 'get' ? f.mis : first ? 'get' : pick([['get', 62], ['save', 38]]);
@@ -960,13 +1135,30 @@ function setupEvents() {
   if (!E) return;
   const r = rng(seed + 57);
   let x = axis(E.y) + (r() < 0.5 ? -1 : 1) * halfW(E.y) * 0.6;
-  for (let k = 0; k < 60; k++) {
-    const yy = E.y + (r() - 0.5) * 20, sd = r() < 0.5 ? -1 : 1, xx = axis(yy) + sd * (halfW(yy, sd) + 8 + r() * 14);
-    if (terrain(xx, yy) > 2.2) { x = xx; E.y = yy; break; }
+  // off to the side, in a pocket or beside the way against its wall. The buoy needs rock in reach to moor it to (below
+  // best; above, or the wall beside, will do), the line clear of the way; where there is none, no call this dive.
+  // What lies asleep in its place needs only room
+  let moor = false, ax = 0, ay = 0;
+  const DIRS = [[0, 1], [0.7, 0.7], [1, 0], [0.7, -0.7], [0, -1]];
+  for (let k = 0; k < 240 && !moor; k++) {
+    const yy = E.y + (r() - 0.5) * (k < 80 ? 20 : 70), sd = r() < 0.5 ? -1 : 1, hw = halfW(yy, sd);
+    const xx = axis(yy) + sd * (k % 2 ? hw + 8 + r() * 14 : Math.max(5, hw - 2.5 - r() * 5));
+    if (terrain(xx, yy) <= 2.2 || core(xx, yy) < 5) continue;
+    if (E.trap) { x = xx; E.y = yy; moor = true; break; }
+    for (const [u, v] of DIRS) {
+      const gx = u * sd, gy = v;
+      let t = 1.3;
+      while (t < 30 && terrain(xx + gx * t, yy + gy * t) > 0) t += 0.4;
+      if (t >= 30) continue;
+      let clear = true;
+      for (let q = 1.3; q < t && clear; q += 1) if (core(xx + gx * q, yy + gy * q) < 3.6) clear = false;
+      if (clear) { x = xx; E.y = yy; moor = true; ax = gx * (t + 0.4); ay = gy * (t + 0.4); break; }
+    }
   }
+  if (!moor) { EV.sos = null; return; }
   E.x = x; E.t = S.t + 2;
   if (E.trap) { const b = newBeast(x, E.y); b.dorm = true; b.trap = true; b.hx = x; b.hy = E.y; beasts.push(b); E.b = b; }
-  else things.push(mkThing('sos', x, E.y, 0));
+  else { const c = mkThing('sos', x, E.y, 0); c.ax = ax; c.ay = ay; c.r = Math.hypot(ax, ay) + 1.3; things.push(c); }   // moored
 }
 function wakeTrap(b) {
   if (!b.dorm) return;
@@ -1304,7 +1496,7 @@ function knock(s, d) {
 function passBy(s) {
   const side = sub.x > axis(sub.y) ? -1 : 1, y = sub.y + 45, x = axis(y) + side * Math.min(18, Math.max(6, halfW(y, side) * 0.6)), seg = [];
   for (let i = 0; i < 28; i++) seg.push({ x, y: y + i * 2.8 });
-  s.c = { kind: 'pass', seg, side, vy: -1.5, need: 2, got: 0, id: 0, seen: -99, lab: -99, flee: false, ph: 0, r: 8, gap: 2.8, sec: s };
+  s.c = { kind: 'pass', seg, side, vy: -1.5, cov: 0, id: 0, seen: -99, lab: -99, flee: false, ph: 0, r: 8, gap: 2.8, sec: s };
   giants.push(s.c);
 }
 
@@ -1655,6 +1847,35 @@ function input() {
   if (m > 0.05) S.moved = true;
   return [ix, iy];
 }
+// How near the rock (or a thing) really is, from (x, y) toward it (against the field's slope n). The field is only
+// roughly a distance: where the ground's grain bends it, it can read near where nothing is (a bump nobody sees) or far
+// where the rock is close. So a few short rays look, the way a ping would, and the nearest return, taken square to the
+// slope, is the distance. Nothing within reach: C.subR + 1
+function nearRock(x, y, nx, ny) {
+  const a0 = Math.atan2(-ny, -nx), L = C.subR + 0.4;
+  let d = C.subR + 1;
+  for (const da of [0, 0.45, -0.45, 0.9, -0.9]) {
+    const cx = Math.cos(a0 + da), cy = Math.sin(a0 + da);
+    let t = 0.05;
+    while (t < L && rockAt(x + cx * t, y + cy * t) > 0) t += 0.08;
+    if (t >= L) continue;
+    let lo = Math.max(0, t - 0.08);
+    for (let k = 0; k < 4; k++) { const m = (lo + t) / 2; if (rockAt(x + cx * m, y + cy * m) > 0) lo = m; else t = m; }
+    d = Math.min(d, t * Math.cos(da));
+  }
+  return d;
+}
+// the rock alone (with what claws cut in it), and the things alone: their shapes are near enough true distances
+function rockAt(x, y) {
+  let o = terrain(x, y);
+  for (const c of nearC) if (c.carve && Math.abs(x - c.x) < c.r + 2.5 && Math.abs(y - c.y) < c.r + 2.5) o = Math.max(o, clawCut(c, x, y));
+  return o;
+}
+function thingD(x, y) {
+  let o = 1e9;
+  for (const c of nearC) if (!c.carve && Math.abs(x - c.x) < c.r + 2.5 && Math.abs(y - c.y) < c.r + 2.5) o = Math.min(o, sdThing(c, x, y));
+  return o;
+}
 function stepSub(dt) {
   const [ix, iy] = input();
   sub.vx += ix * C.acc * dt; sub.vy += iy * C.acc * dt;
@@ -1671,9 +1892,12 @@ function stepSub(dt) {
   if (sub.y < C.subR) { sub.y = C.subR; sub.vy = Math.max(0, sub.vy); }
   for (let it = 0; it < 3; it++) {
     const o = open(sub.x, sub.y);
-    if (o >= C.subR) break;
-    const [gx, gy] = grad(sub.x, sub.y), gl = Math.hypot(gx, gy) || 1, nx = gx / gl, ny = gy / gl;
-    const push = Math.min(1.5, (C.subR - o) / gl);
+    if (o >= C.subR + 2) break;
+    const [gx, gy] = grad(sub.x, sub.y), gl = Math.max(0.25, Math.hypot(gx, gy)), nx = gx / gl, ny = gy / gl;
+    if (o > 0 && o / gl >= C.subR + 0.5) break;
+    const dR = o > 0 ? nearRock(sub.x, sub.y, nx, ny) : o / gl, dT = thingD(sub.x, sub.y);
+    if (Math.min(dR, dT) >= C.subR) break;
+    const push = dT < dR ? Math.min(1.5, (C.subR - dT) / gl) : Math.min(1.5, C.subR - dR);   // (between two things the slope flattens: go by it)
     sub.x += nx * push; sub.y += ny * push;
     const vn = sub.vx * nx + sub.vy * ny;
     if (vn < 0) {
@@ -1692,8 +1916,8 @@ function engR() {
 function bump(v, nx, ny) {
   S.bcd = 0.5;
   const k = Math.min(1, v / 3.5), a0 = Math.atan2(-ny, -nx);
-  hear(sub.x, sub.y, BT.hearBump * (0.4 + 0.6 * k));
-  sfx.thud(k * (BIO === 'silt' ? 0.6 : 1));
+  hear(sub.x, sub.y, BT.hearBump * (0.4 + 0.6 * k) * (BIO === 'basalt' ? 1.7 : 1));
+  sfx.thud(k * (BIO === 'silt' ? 0.6 : 1), BIO === 'basalt');
   if (BIO === 'silt' && k > 0.25) silt(sub.x - nx * 1.5, sub.y - ny * 1.5, 3 + 4 * k);
   S.shake = Math.max(S.shake, 3 + 7 * k);
   for (let i = -6; i <= 6; i++) {
@@ -1759,13 +1983,14 @@ function ping(free) {
   }
   for (const c of nearC) {
     let m = 0, dm = 1e9;
+    const pts = [];
     for (let i = 0; i < n; i++) {
       const di = d[i];
       if (di < 0) continue;
-      const a = i / n * TAU;
-      if (sdThing(c, sub.x + Math.cos(a) * di, sub.y + Math.sin(a) * di) < 0.2) { m++; if (di < dm) dm = di; }
+      const a = i / n * TAU, hx = sub.x + Math.cos(a) * di, hy = sub.y + Math.sin(a) * di;
+      if (sdThing(c, hx, hy) < 0.2) { m++; if (di < dm) dm = di; pts.push(hx, hy, Math.max(0.3, di * TAU / n * 0.7)); }
     }
-    if (m >= 2) pend.push({ c, t: S.t + dm / C.ps });
+    if (m >= 2) pend.push({ c, t: S.t + dm / C.ps, pts, ox: sub.x, oy: sub.y });
   }
   if (S.phase === 1 && !free && Math.random() < 0.2) ghostBlob();
   if (!free) S.cd = C.cd;
@@ -1807,7 +2032,7 @@ function update(dt) {
     listenStep(dt);
     const lp = S.path[S.path.length - 1];
     if (Math.hypot(sub.x - lp[0], sub.y - lp[1]) > 1) S.path.push([sub.x, sub.y]);
-    for (const q of pend) if (S.t >= q.t) { q.done = true; hitThing(q.c); }
+    for (const q of pend) if (S.t >= q.t) { q.done = true; hitThing(q.c, q.pts, q.ox, q.oy); }
     pend = pend.filter(q => !q.done);
     for (const c of things) if (c.gone && c.solid && S.t > c.gone) c.solid = false;
     phaseStep();
@@ -1872,8 +2097,9 @@ function update(dt) {
     for (const c of giants) {
       let any = false;
       if (c.kind === 'bell') {
-        for (const [x, y] of bellPts(c)) { if (reach(x, y, 0.3) === null) continue; becho.push({ x, y, t: S.t, k: 'g', pid: p.id }); any = true; }
-        if (any && !p.hitG.has(c)) { p.hitG.add(c); hitThing(c); sfx.gecho(); }
+        const bp = bellPts(c);
+        bp.forEach(([x, y], i) => { if (reach(x, y, 0.3) === null) return; becho.push({ x, y, t: S.t, k: 'g', pid: p.id }); any = true; hitLong(c, i, bp.length); });
+        if (any && !p.hitG.has(c)) { p.hitG.add(c); c.seen = S.t; sfx.gecho(); }
         continue;
       }
       c.seg.forEach((s, j) => {
@@ -1881,9 +2107,9 @@ function update(dt) {
         if (a === null) return;
         const fr = j < 3, nq = fr ? 2 : 0;
         for (let q = -nq; q <= nq; q++) { const aa = a + Math.PI + q * 0.3; becho.push({ x: s.x + Math.cos(aa) * r, y: s.y + Math.sin(aa) * r, t: S.t, k: 'g', pid: p.id, bd: !fr }); }
-        any = true;
+        any = true; hitLong(c, j, c.seg.length);
       });
-      if (any && !p.hitG.has(c)) { p.hitG.add(c); hitThing(c); sfx.gecho(); }
+      if (any && !p.hitG.has(c)) { p.hitG.add(c); c.seen = S.t; sfx.gecho(); }
     }
     for (const c of nearC) if (c.kind === 'vent' || c.kind === 'chimney') {
       const tl = c.kind === 'vent' ? 3.2 : 7.8, tx = c.x + tl * c.sn, ty = c.y - tl * c.cs;
@@ -1920,7 +2146,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b28';
+const BUILD = 'b29';
 const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -2132,7 +2358,7 @@ function marks(X, Y, k, ppm) {
     let a = c.id ? 1 - lab / 3.5 : since < 2 ? 1 - since / 2 : 0;
     if (a <= 0) continue;
     if (c.kind === 'ghost' && !c.self) a *= Math.random() < 0.3 ? 0.2 : 1;
-    const s = (c.r * (c.seg ? 1 : 0.85) + 1.2) * ppm, e = Math.min(10 * k, s * 0.35);
+    const s = ((c.kind === 'sos' ? 1.3 : c.r) * (c.seg ? 1 : 0.85) + 1.2) * ppm, e = Math.min(10 * k, s * 0.35);
     g.strokeStyle = `rgba(${INK},${a * 0.8})`;
     g.beginPath();
     for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { g.moveTo(x + sx * s, y + sy * (s - e)); g.lineTo(x + sx * s, y + sy * s); g.lineTo(x + sx * (s - e), y + sy * s); }
@@ -2152,7 +2378,11 @@ function marks(X, Y, k, ppm) {
       }
       put.push([lx, ly, tw]); g.fillText(txt, lx, ly);
     }
-    else for (let i = 0; i < c.need; i++) { const px = x - s + i * 7 * k, py = y - s - 9 * k; if (i < c.got) g.fillRect(px, py, 4 * k, 4 * k); else g.strokeRect(px, py, 4 * k, 4 * k); }
+    else if (c.kind !== 'ghost') {   // how much of it has been seen, toward knowing it
+      const L = Math.max(16 * k, Math.min(28 * k, 2 * s)), px = x - s, py = y - s - 7 * k, f = Math.min(1, (c.cov || 0) / IDK);
+      g.fillStyle = `rgba(${INK},${a * 0.3})`; g.fillRect(px, py, L, 2 * k); g.fillRect(px + L - k, py - 2 * k, k, 6 * k);   // the track, and its end: known
+      g.fillStyle = `rgba(${INK},${a * 0.85})`; g.fillRect(px, py, L * f, 2 * k);
+    }
   }
 }
 // where the last signal came from, at the edge of the glass
@@ -2840,10 +3070,13 @@ const sfx = (() => {
       s.connect(lp); env(lp, t, 0.4, 0.9 * Math.max(0.25, 1 - d / 400), 2.6, [M, wet]); s.start(t); s.stop(t + 3.2);
       this.thud(0.6);
     },
-    thud(k) {
+    thud(k, ring) {
       if (!A) return; const t = A.currentTime, s = src(brown), lp = filt('lowpass', 220), o = A.createOscillator();
       s.connect(lp); env(lp, t, 0.005, 0.25 + 0.5 * k, 0.35, [M]); s.start(t); s.stop(t + 0.5);
       o.frequency.value = 52; env(o, t, 0.005, 0.15 + 0.35 * k, 0.5, [M]); o.start(t); o.stop(t + 0.6);
+      if (ring) for (const [f, g] of [[171, 0.1], [263, 0.06], [389, 0.035]]) {   // hard rock: it rings on after the knock
+        const q = A.createOscillator(); q.frequency.value = f; env(q, t, 0.003, g * (0.4 + k), 1.6, [M, wet]); q.start(t); q.stop(t + 1.8);
+      }
     },
     // found: three low notes, the last one a little flat
     found() {
@@ -2953,7 +3186,7 @@ function start(d) {
   requestAnimationFrame(frame);
 }
 window.claude?.hot?.snapshot?.(() => ({ seed, x: sub.x, y: sub.y, best: S.best, b: beasts.map(b => [b.seg[0].x, b.seg[0].y]) }));
-window.__dive = { S, sub, cam, C, ping, becho_dbg: () => becho, open, update, axis, fallback, get beasts() { return beasts; }, get pings() { return pings; }, get things() { return things; }, get giants() { return giants; }, get ids() { return ids; }, newGiant, spawnGhost, genThings, placeThing, KIND, take, drop, get SRCW() { return SRCW; }, nearC_dbg: () => nearC.map(c => c.kind + '@' + c.x.toFixed(1) + ',' + c.y.toFixed(1)).join(' '), get log() { return log; }, get B() { return B; }, finish, keys, reset, place, newBeast, ear, hist, earAdd, get past() { return past; }, forget() { past = []; try { localStorage.removeItem('simhae-past'); } catch (e) {} }, remember, thingName, get EV() { return EV; }, get BTK() { return BTK; }, get BT() { return BT; }, get SITE() { return SITE; }, get VAR() { return VAR; }, get BIO() { return BIO; }, get MIS() { return MIS; }, get TB() { return TB; }, tubeAt, get SIG() { return SIG; }, get TOW() { return TOW; }, get CAV() { return CAV; }, get VO() { return VO; }, get clouds() { return clouds; }, huntStart, get FK() { return FK; }, missionLine, rockfall, wakeTrap, halfW, terrain, get SEC() { return SEC; }, get FOUND() { return FOUND; }, get notes() { return notes; }, found, secStep, cast, los, PLACES, pads, get ptrs() { return ptrs; } };
+window.__dive = { S, sub, cam, C, ping, sdThing, get CAVS() { return CAV; }, becho_dbg: () => becho, open, update, axis, fallback, get beasts() { return beasts; }, get pings() { return pings; }, get things() { return things; }, get giants() { return giants; }, get ids() { return ids; }, newGiant, spawnGhost, genThings, placeThing, KIND, take, drop, get SRCW() { return SRCW; }, nearC_dbg: () => nearC.map(c => c.kind + '@' + c.x.toFixed(1) + ',' + c.y.toFixed(1)).join(' '), get log() { return log; }, get B() { return B; }, finish, keys, reset, place, newBeast, ear, hist, earAdd, get past() { return past; }, forget() { past = []; try { localStorage.removeItem('simhae-past'); } catch (e) {} }, remember, thingName, get EV() { return EV; }, get BTK() { return BTK; }, get BT() { return BT; }, get SITE() { return SITE; }, get VAR() { return VAR; }, get BIO() { return BIO; }, get MIS() { return MIS; }, get TB() { return TB; }, tubeAt, get SIG() { return SIG; }, get TOW() { return TOW; }, get CAV() { return CAV; }, get VO() { return VO; }, get clouds() { return clouds; }, huntStart, get FK() { return FK; }, missionLine, rockfall, wakeTrap, halfW, terrain, get SEC() { return SEC; }, get FOUND() { return FOUND; }, get notes() { return notes; }, found, secStep, cast, los, PLACES, pads, get ptrs() { return ptrs; } };
 window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
 }
 </script>
