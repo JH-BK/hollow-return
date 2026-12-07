@@ -2127,8 +2127,7 @@ function update(dt) {
   const near = d => Math.max(0, Math.min(1, (C.nzFar - d) / (C.nzFar - 6)));
   S.glitch = (S.glitch || 0) * Math.exp(-7 * dt);
   let target = Math.max(near(dmin), 0.35 * (S.qa || 0));
-  // the large slow thing makes the same noise, weaker; it comes in the quiet part, where the noise can be learned
-  for (const c of giants) if (c.kind !== 'bell') for (const g of c.seg) target = Math.max(target, 0.6 * near(Math.hypot(g.x - sub.x, g.y - sub.y)));
+  // the large slow things make no noise: only the hunters do
   if (S.stage === 'dead') target = S.t - S.td < 0.9 ? 1 : S.t - S.td < 1.6 ? 0.55 : 0.3;
   if (S.stage === 'end') target = 0;
   S.intf += (target - S.intf) * (1 - Math.exp(-4 * dt));
@@ -2146,7 +2145,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b29';
+const BUILD = 'b30';
 const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
