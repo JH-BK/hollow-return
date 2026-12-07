@@ -1420,7 +1420,7 @@ function reset(sd, at, force) {
 const BTS = {
   normal: { hunt: C.hunt, chase: C.chase, drift: C.drift, sense: C.sense, senseStill: C.senseStill, hearPing: C.hearPing, hearBump: C.hearBump, engK: 1, n: 1, segN: C.segN, scale: 1 },
   fast: { hunt: 6.2, chase: 4.4, drift: 2.8, sense: 5, senseStill: 3.2, hearPing: 170, hearBump: 0, engK: 0, n: 1, segN: 11, scale: 1.1, thick: 0.55, over: 14, turn: 1.3 },
-  keen: { hunt: 4.2, chase: 3.5, drift: 1.8, sense: 7, senseStill: 4.2, hearPing: 170, pingDeaf: true, hearBump: 60, engK: 1.7, n: 1, segN: 13, scale: 1.2 },
+  keen: { hunt: 4.2, chase: 3.5, drift: 1.8, sense: 7, senseStill: 4.2, hearPing: 170, pingDeaf: true, hearBump: 60, engK: 1, sharp: true, n: 1, segN: 13, scale: 1.2 },
   pair: { hunt: 4.5, chase: 3.6, drift: 2.0, sense: 5.5, senseStill: 3.2, hearPing: 140, hearBump: 26, engK: 1, n: 2, segN: 8, scale: 0.75 },
   still: { hunt: 6.8, chase: 4.8, drift: 3.0, sense: 6, senseStill: 0, hearPing: 160, hearBump: 34, engK: 0.6, n: 1, segN: 9, scale: 1, thick: 1.3, freeze: true },
   guard: { hunt: 4.6, chase: 4.1, drift: 2.0, sense: 5.5, senseStill: 3, hearPing: 150, hearBump: 34, engK: 1, n: 1, segN: 12, scale: 1.45, thick: 1.15, guard: true },
@@ -1530,8 +1530,8 @@ function stepBeast(b, dt) {
   if (b.dorm) return;
   const T = BT, h = b.seg[0], dS = Math.hypot(sub.x - h.x, sub.y - h.y), dk = Math.min(1, sub.y / 600), spS = Math.hypot(sub.vx, sub.vy);
   const G = b.guard, dL = G ? Math.hypot(sub.x - G.x, sub.y - G.y) : 0;
-  // the engine carries as far as the craft is loud (S.eng), farther to a keen one, not at all to the quick one;
-  // a guard hears only what is made on its ground
+  // the engine carries as far as the craft is loud (S.eng: the ring drawn round it), to nothing beyond; the quick one
+  // does not hear it at all, the still one only nearer; a guard hears only what is made on its ground
   const eH = !b.watch && dS < S.eng * T.engK && !(G && dL > G.R);
   if (T.freeze && ((spS > 0.8 && dS < T.sense && los(h.x, h.y, sub.x, sub.y)) || eH)) b.wake = Math.max(b.wake || 0, S.t + 1.2);   // it feels a moving craft close by
   const awake = !T.freeze || S.t < (b.wake || 0);
@@ -1540,9 +1540,10 @@ function stepBeast(b, dt) {
   if (b.post && sub.y < b.post.y - 20) { b.post = null; b.mode = 'drift'; b.tx = sub.x; b.ty = sub.y; }
   // heard: before the task it casts about toward the sound; after, it comes for it (a little off, more so from far)
   if (eH && awake && S.t > (b.eT || 0)) {
-    const e = dS * 0.1, ex = (Math.random() * 2 - 1) * e, ey = (Math.random() * 2 - 1) * e;
+    const e = T.sharp ? 0 : dS * 0.1, ex = (Math.random() * 2 - 1) * e, ey = (Math.random() * 2 - 1) * e;
     b.eT = S.t + 0.5;
-    if (S.got) { if (b.mode !== 'chase') { b.mode = 'hunt'; b.tx = sub.x + ex; b.ty = sub.y + ey; b.homing = false; b.post = null; b.ov = false; b.why = 'eng'; } }
+    if (T.sharp && !S.got && b.mode !== 'chase') { b.mode = 'drift'; b.tx = sub.x; b.ty = sub.y; b.homing = false; b.why = 'engS'; }   // the keen one hears true: it comes straight to the sound
+    else if (S.got) { if (b.mode !== 'chase') { b.mode = 'hunt'; b.tx = sub.x + ex; b.ty = sub.y + ey; b.homing = false; b.post = null; b.ov = false; b.why = 'eng'; } }
     else if (b.mode === 'roam' || b.mode === 'search' || b.mode === 'drift') { b.mode = 'search'; b.tx = sub.x + ex; b.ty = sub.y + ey; b.tm = Math.max(b.tm, 5); b.homing = false; b.why = 'engS'; }
   }
   // a guard that has followed to the edge of its ground turns back to the middle of it
@@ -1919,7 +1920,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b26';
+const BUILD = 'b27';
 const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -1996,9 +1997,10 @@ function draw() {
       if (age0 < 0.18) { g.fillStyle = `rgba(${INK},${1 - age0 / 0.18})`; g.beginPath(); g.arc(X(p.x), Y(p.y), (4 + age0 * 40) * k, 0, TAU); g.fill(); }
     }
   }
-  // the engine: rings out from where the craft was, one after another, fading out as far as it carries (water only)
+  // the engine: rings out from where the craft was, one after another, gone where it stops carrying (water only):
+  // nothing hears the engine past the ring
   for (const e of lost ? [] : engs) {
-    const age = S.t - e.t, r = 2 + age * ERV, a = 0.26 * Math.min(1, age / 0.05) * (1 - r / e.R) ** 0.8 * Math.min(1, e.R / 8);
+    const age = S.t - e.t, r = 2 + age * ERV, f = r / e.R, a = 0.24 * Math.min(1, age / 0.05) * (1 - 0.45 * f) * (1 - sstep(0.9, 1, f)) * Math.min(1, e.R / 8);
     if (a <= 0.01) continue;
     const st = 0.8 / r;
     g.lineWidth = lw; g.strokeStyle = `rgba(${INK},${a})`; g.beginPath();
@@ -2010,14 +2012,14 @@ function draw() {
     }
     g.stroke();
   }
-  // what was taken, sounding: a doubled ring out from it as far as it is heard, fading as it goes (water only)
+  // what was taken, sounding: a doubled ring out from it, gone where it stops being heard (water only)
   if (S.pulse && !lost) {
     const age = S.t - S.pulse.t, R = 1.5 + age * BV;
     if (R < BR) for (const [o, f] of [[0, 1], [-1.8, 0.45]]) {
       const r = R + o;
       if (r <= 1) continue;
       const st = 0.8 / r;
-      g.lineWidth = lw; g.strokeStyle = `rgba(${INK},${0.55 * f * (1 - R / BR) ** 1.3 * Math.min(1, age / 0.08)})`; g.beginPath();
+      g.lineWidth = lw; g.strokeStyle = `rgba(${INK},${0.5 * f * (1 - 0.5 * R / BR) * (1 - sstep(0.9, 1, R / BR)) * Math.min(1, age / 0.08)})`; g.beginPath();
       let pen = false;
       for (let u = 0; u <= TAU + st; u += st) {
         const x = S.pulse.x + Math.cos(u) * r, y = S.pulse.y + Math.sin(u) * r, px = X(x), py = Y(y);
