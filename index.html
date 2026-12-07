@@ -652,10 +652,10 @@ const markAt = (x, y, t, k) => mark(Math.atan2(y - sub.y, x - sub.x), t, k);
 // The moment it is taken the thing below knows: it roars, the water shakes, and it comes.
 // SIG: what calls this dive. TOW: the craft to be towed
 let SIG = [], TOW = null;
-// what to do, in the words of the card: where it is (below, calling) and what to do with it
-const MN = { get: ['아래의 신호', '찾아서 가져오기'], save: ['아래의 구조 신호', '찾아서 끌고 오기'] };
-const fakeLine = () => FK ? '신호 ' + ['둘', '셋'][FK - 1] + ' · 진짜는 하나' : '';
-function missionLine() { return MN[MIS].join(' · '); }
+const MN = { get: '회수', save: '구조' };
+function missionLine() {
+  return MN[MIS] + (FK ? ' · 신호 ' + ['', '', '둘', '셋'][FK + 1] + ' 중 하나' : '');
+}
 function setupMission() {
   SIG = []; TOW = null;
   const real = CAV.find(c => c.real);
@@ -675,15 +675,24 @@ function setupMission() {
 }
 // what calls: ours steady (in the quiet, every seven seconds or so; later less evenly), the false ones a shade off and
 // a little unsteady, and too eager: a ping is answered, a moment later, by every false one in earshot
+// a call is seen as well as heard: its wave comes up through the water from where it is, and reaches the craft as
+// the call is heard. It is set off ahead of time so that it does
+const WV = 22;
 function sigStep() {
   for (const q of SIG) {
+    if (!q.done && !q.wv && S.t >= q.t - 1.6 && !(q.b && !q.b.dorm)) {
+      const d = Math.hypot(q.x - sub.x, q.y - sub.y);
+      if (q.sos ? d < 300 : d < 450) waves.push({ x: q.x, y: q.y, t: S.t, r0: Math.max(0, d - WV * Math.max(0, q.t - S.t)), d });
+      q.wv = true;
+    }
     if (q.done || S.t < q.t) continue;
     if (q.b && !q.b.dorm) { q.done = true; continue; }
     const d = Math.hypot(q.x - sub.x, q.y - sub.y);
     if (q.sos) { if (d < 300) sfx.sos(d, !q.real); }
     else sfx.signal(d, S.phase === 1, !q.real);
     if (!q.real && d < 300) S.met.add('fake');
-    markAt(q.x, q.y, S.t, 'sig'); earAdd(q.x, q.y, 1.4, 650, 1); q.lt = S.t;
+    markAt(q.x, q.y, S.t, 'sig'); earAdd(q.x, q.y, 1.4, 650, 1); q.lt = S.t; q.wv = false;
+    if (d < 70) pulses.push({ x: q.x, y: q.y, t: S.t });   // near enough to see: it rings out from where it lies
     q.t = S.t + (S.phase === 0 ? 6.5 + Math.random() * 1.5 : 2.5 + Math.random() * 9 * Math.max(0.35, 1.2 - S.dread)) + (q.real ? 0 : Math.random() * 2);
   }
 }
@@ -1303,7 +1312,7 @@ function listenStep(dt) {
 const S = { touch: matchMedia('(pointer: coarse)').matches, stage: 'standby', t: 0, dt: 0.016, tp: 0, td: 0, cd: 0, bcd: 0, shake: 0, intf: 0, maxD: 0, best: 0, moved: false, pinged: false, auto: 0, k: 1, ppm: 10, sx: 0, sy: 0 };
 const sub = { x: 0, y: 3, vx: 0, vy: 0 };
 const cam = { x: 0, y: 0 };
-let pings = [], becho = [], touches = [], beasts = [], pend = [], mimics = [], pulses = [], clouds = [];
+let pings = [], becho = [], touches = [], beasts = [], pend = [], mimics = [], pulses = [], clouds = [], waves = [];
 try { S.best = +localStorage.getItem('simhae-best') || 0; S.bestC = +localStorage.getItem('simhae-best-c') || 0; S.dive = +localStorage.getItem('simhae-dive') || 0; } catch (e) { S.dive = 0; }
 
 function reset(sd, at, force) {
@@ -1311,7 +1320,7 @@ function reset(sd, at, force) {
   roll(force);
   sub.y = at && at.y > 3 ? at.y : 3; sub.x = at && at.y > 3 ? at.x : axis(sub.y); sub.vx = sub.vy = 0;
   cam.x = sub.x; cam.y = sub.y;
-  pings = []; becho = []; touches = []; beasts = []; pend = []; mimics = [];
+  pings = []; becho = []; touches = []; beasts = []; pend = []; mimics = []; waves = [];
   things = []; nearC = []; giants = []; nextC = 30; giantAt = 40 + Math.random() * 20; ids = 0; crng = rng(seed + 7); log = []; B = null; clouds = [];
   S.met = new Set(); S.newC = null; S.flow = 0;
   S.path = [[sub.x, sub.y]]; S.gi = -1;
@@ -1790,6 +1799,7 @@ function update(dt) {
   becho = becho.filter(e => e.pid ? S.pn - e.pid < 2 && S.t - e.t < C.hold + C.fade : S.t - e.t < 4);
   touches = touches.filter(e => S.t - e.t < 2);
   pulses = pulses.filter(e => S.t - e.t < 2);
+  waves = waves.filter(w => w.r0 + (S.t - w.t) * WV < w.d + 24);
   if (S.stage !== 'play') S.lis *= Math.exp(-dt / 0.2);
   sfx.update(S.intf, S.phase, S.dread, S.lis, S.stage === 'play' ? S.hum : null, S.stage === 'play' ? S.flow || 0 : 0);
 }
@@ -1797,7 +1807,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b22';
+const BUILD = 'b23';
 const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -1872,6 +1882,26 @@ function draw() {
       }
       g.strokeStyle = `rgba(${INK},${0.7 * (1 - R / C.range) ** 1.2})`; g.lineWidth = lw; g.stroke();
       if (age0 < 0.18) { g.fillStyle = `rgba(${INK},${1 - age0 / 0.18})`; g.beginPath(); g.arc(X(p.x), Y(p.y), (4 + age0 * 40) * k, 0, TAU); g.fill(); }
+    }
+  }
+  // the calls coming up: a faint front like a ping's, and a fainter one behind it, only where there is water
+  for (const w of lost ? [] : waves) {
+    const age = S.t - w.t, R = w.r0 + age * WV, a = Math.min(1, age / 0.3) * Math.max(0, Math.min(1, (w.d + 24 - R) / 20));
+    if (a <= 0.01) continue;
+    const a0 = Math.atan2(sub.y - w.y, sub.x - w.x);
+    g.lineWidth = lw;
+    for (const [o, f] of [[0, 1], [-2.2, 0.4]]) {
+      const r = R + o;
+      if (r <= 1) continue;
+      const st = 0.8 / r, span = Math.min(Math.PI, 80 / r);
+      g.strokeStyle = `rgba(${INK},${0.42 * a * f})`; g.beginPath();
+      let pen = false;
+      for (let u = -span; u <= span; u += st) {
+        const x = w.x + Math.cos(a0 + u) * r, y = w.y + Math.sin(a0 + u) * r, px = X(x), py = Y(y);
+        if (px < -20 || py < -20 || px > W + 20 || py > H + 20 || terrain(x, y) < 0.3) { pen = false; continue; }
+        pen ? g.lineTo(px, py) : g.moveTo(px, py); pen = true;
+      }
+      g.stroke();
     }
   }
   for (const e of lost ? [] : becho) {
@@ -2028,8 +2058,8 @@ function counter(k) {
   if (S.stage === 'standby') return;
   g.fillStyle = `rgba(${INK},0.55)`; g.font = `${Math.round(15 * k)}px ${KOR}`; g.textAlign = 'left'; g.textBaseline = 'top';
   g.fillText('접촉 ' + pad2(ids), 42 * k, 40 * k);
-  const ma = S.stage === 'play' ? 0.35 * Math.min(1, Math.max(0, (S.t - S.tp - introEnd() + 0.6) / 0.6)) : 0;
-  if (ma > 0) { g.fillStyle = `rgba(${INK},${ma})`; g.fillText(S.got ? '수면으로' : MN[MIS][1], 42 * k, 62 * k); }
+  const ma = S.stage === 'play' && !S.got ? 0.35 * Math.min(1, Math.max(0, (S.t - S.tp - introEnd() + 0.6) / 0.6)) : 0;
+  if (ma > 0) { g.fillStyle = `rgba(${INK},${ma})`; g.fillText(missionLine(), 42 * k, 62 * k); }
 }
 function craft(k) {
   const x = S.sx, y = S.sy, r = 4.5 * k;
@@ -2063,27 +2093,6 @@ function tape(W, H, k, ppm, Y, oy) {
       for (const o of [-2, 2]) { g.beginPath(); g.moveTo(tx - 7 * k, y + o * k); g.lineTo(tx + 7 * k, y + o * k); g.stroke(); }
     }
   }
-  // what calls, on the tape at the depth it calls from (past the end of the tape: at the end, with its depth), lit
-  // each time it calls. Once it is taken: the surface
-  if (S.stage === 'play') {
-    const goal = S.got ? [{ y: 0, lt: S.t - 0.6 * ((S.t * 0.5) % 1), up: true }] : SIG.filter(q => q.lt && !q.done);
-    let lab = null;
-    for (const q of goal) {
-      const y = Y(q.y), out = y > bot ? 1 : y < top ? -1 : 0, gy = Math.max(top, Math.min(bot, y)), al = 0.35 + 0.65 * Math.exp(-(S.t - q.lt) / 0.9);
-      g.fillStyle = `rgba(${INK},${al})`; g.strokeStyle = `rgba(${INK},${al * 0.6})`;
-      g.beginPath();
-      if (out) { const d = out; g.moveTo(tx + 9 * k, gy + d * 5 * k); g.lineTo(tx + 4 * k, gy - d * 3 * k); g.lineTo(tx + 14 * k, gy - d * 3 * k); }
-      else { g.moveTo(tx + 3 * k, gy); g.lineTo(tx + 10 * k, gy - 4 * k); g.lineTo(tx + 10 * k, gy + 4 * k); }
-      g.closePath(); g.fill();
-      if (!out) for (let i = 1; i <= 2; i++) { g.beginPath(); g.arc(tx + 6 * k, gy, (4 + i * 4) * k, -0.7, 0.7); g.stroke(); }
-      if (out && (!lab || q.lt > lab.lt)) lab = { y: gy, d: out, lt: q.lt, txt: q.up ? '수면' : '신호 ' + Math.round(q.y) };
-    }
-    if (lab) {
-      g.fillStyle = `rgba(${INK},${0.4 + 0.5 * Math.exp(-(S.t - lab.lt) / 0.9)})`; g.font = `${Math.round(13 * k)}px ${KOR}`;
-      g.fillText(lab.txt, tx - 6 * k, lab.y + lab.d * -14 * k);
-    }
-  }
-  g.font = `${Math.round(22 * k)}px ${FIG}`;
   g.fillStyle = `rgba(${INK},0.9)`;
   g.beginPath(); g.moveTo(tx - 1 * k, yc); g.lineTo(tx - 8 * k, yc - 4 * k); g.lineTo(tx - 8 * k, yc + 4 * k); g.closePath(); g.fill();
   g.font = `${Math.round(22 * k)}px ${FIG}`;
@@ -2246,7 +2255,7 @@ function ending(W, H, k) {
   const L = resBox(W, H, k, hb), top = L.T, cx = L.cx;
   g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillStyle = `rgba(${INK},${a})`; g.font = `700 ${Math.round(30 * k)}px ${KOR}`;
-  g.fillText(won ? { get: '회수', save: '구조' }[MIS] : '생환', cx, top);
+  g.fillText(won ? MN[MIS] : '생환', cx, top);
   g.font = `${Math.round(18 * k)}px ${KOR}`;
   g.fillText('잠수 ' + pad2(S.dive) + ' · ' + pad(S.maxD) + ' m · 접촉 ' + pad2(ids), cx, top + 40 * k);
   condDraw(cl, cx, top + 66 * k, k, a);
@@ -2284,7 +2293,6 @@ function intro(W, H, k) {
   g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillStyle = `rgba(${INK},${a * 0.95})`; g.font = `700 ${Math.round(28 * k)}px ${KOR}`; g.fillText('잠수 ' + pad2(S.dive), W / 2, y);
   g.fillStyle = `rgba(${INK},${a * 0.7})`; g.font = `${Math.round(16 * k)}px ${KOR}`; g.fillText(missionLine(), W / 2, y + 36 * k);
-  if (FK) { g.fillStyle = `rgba(${INK},${a * 0.5})`; g.font = `${Math.round(14 * k)}px ${KOR}`; g.fillText(fakeLine(), W / 2, y + 60 * k); }
 }
 // letters set apart, centred on x
 function spaced(txt, x, y, sp) {
