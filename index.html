@@ -59,22 +59,243 @@ function mkNoise(sd) {
   };
 }
 let N = mkNoise(1), seed = 1;
-/* ---------- each dive rolls its own: the trench's character, the thing's temper, one or two happenings ---------- */
-// TER: normal | canyon (narrow, tight bends) | abyss (a stretch with the walls out of ping range) | maze (side tunnels everywhere)
-let TER = 'normal', TP = { a0: 0, a1: 0 }, EV = { cur: null, rock: null, sos: null };
+/* ---------- each dive rolls its own: the place, its ground, the task, the thing's temper, a happening or two ---------- */
+// SITE, the shape of the place: shaft (one trench, straight down), fork (it splits; each arm ends in a cave), rooms (a
+// string of wide chambers on narrow throats), slope (long sloping galleries, back and forth), abyss (a void wider than
+// a ping reaches, spires standing in it, pits in its floor). VAR, the shaft only: plain | canyon (narrow, tight bends) |
+// maze (worm tunnels either side). BIO, the ground: rock (bare and broken), vent (hot springs: chimneys, and a hiss
+// that hides the engine), silt (soft and smooth: a knock raises a cloud no ping goes through)
+let SITE = 'shaft', VAR = 'plain', BIO = 'rock', MIS = 'get', EV = { cur: null, rock: null, sos: null };
 // this dive's secrets (see the secrets section): what each one cuts out of the rock is opened here, inside its box
 let SEC = [];
+let SRC_Y = 400;   // the floor of the cave at the end of the way down, where the signal is
 function sstep(a, b, x) { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
-// the character holds from a little below the surface to a little above the floor, so the start and the cave stay the same
-const chs = y => sstep(30, 75, y) * (1 - sstep(315, 352, y));
-const axis = y => 24 * N(y * 0.011, 7.3) + 9 * N(y * 0.037, 19.1) + (TER === 'canyon' ? 9 * chs(y) * N(y * 0.07, 33.3) : 0);
-const halfW = y => {
-  let w = (6 + 7 * (0.5 + 0.5 * N(y * 0.019, 51.7))) * (1 - Math.min(0.3, y / 2500)) + Math.max(0, 12 - y) * 0.6;
-  if (TER === 'canyon') w *= 1 - 0.45 * chs(y);
-  else if (TER === 'maze') w *= 1 - 0.5 * chs(y);
-  else if (TER === 'abyss') w += 44 * sstep(TP.a0, TP.a0 + 25, y) * (1 - sstep(TP.a1 - 25, TP.a1, y));
-  return w;
+const lerp = (a, b, t) => a + (b - a) * t;
+// a variant holds from a little below the surface to a little above the floor, so the start and the cave stay the same
+const chs = y => sstep(30, 75, y) * (1 - sstep(SRC_Y - 85, SRC_Y - 48, y));
+// how the ground breaks: wall roughness at two scales, how often and how far a side pocket opens
+const BIOS = {
+  rock: { wa: 3.0, wf: 0.12, wb: 0.45, wf2: 0.31, cvT: 0.22, ca: 55 },
+  vent: { wa: 2.3, wf: 0.16, wb: 0.75, wf2: 0.4, cvT: 0.25, ca: 46 },
+  silt: { wa: 1.5, wf: 0.05, wb: 0.1, wf2: 0.2, cvT: 0.3, ca: 38 },
 };
+let BI = BIOS.rock;
+
+/* ---------- the place: tubes (a centre line, a half-width at each point), rooms, spires, caves ---------- */
+// TB[0] is the way down to what signals, its depth growing all along it; arms, side pockets and links are the rest.
+// axis(y) and halfW(y, side) read the way down at a depth: where it is, and how far the water reaches to either side
+let TB = [], RMS = [], SPI = [], CAV = [], VO = null, ROOTS = [], GRID = null, AXT = null;
+const GC = 16, GM = 34;   // grid cell; how far past its own width a tube can still open the rock (a side pocket)
+function addTube(P, kind) {
+  const t = { P, kind, segs: [], len: 0, cum: [0] };
+  for (let i = 0; i < P.length - 1; i++) {
+    const [ax, ay, ar] = P[i], [bx, by, br] = P[i + 1], vx = bx - ax, vy = by - ay;
+    t.segs.push({ ax, ay, ar, bx, by, br, vx, vy, l2: vx * vx + vy * vy || 1e-6, rm: Math.max(ar, br),
+      x0: Math.min(ax, bx), x1: Math.max(ax, bx), y0: Math.min(ay, by), y1: Math.max(ay, by) });
+    t.len += Math.hypot(vx, vy); t.cum.push(t.len);
+  }
+  TB.push(t); return t;
+}
+// a point along a tube, s metres from its start: [x, y, half-width, unit tangent x, y]
+function tubeAt(t, s) {
+  s = Math.max(0, Math.min(t.len - 1e-3, s));
+  let i = 0; while (i < t.segs.length - 1 && t.cum[i + 1] < s) i++;
+  const g = t.segs[i], L = t.cum[i + 1] - t.cum[i] || 1, f = (s - t.cum[i]) / L;
+  return [g.ax + g.vx * f, g.ay + g.vy * f, g.ar + (g.br - g.ar) * f, g.vx / L, g.vy / L];
+}
+// the shaft's own line and width: a slow sway, a narrower middle in a canyon or a maze
+const shx = y => 24 * N(y * 0.011, 7.3) + 9 * N(y * 0.037, 19.1) + (VAR === 'canyon' ? 9 * chs(y) * N(y * 0.07, 33.3) : 0);
+const shr = y => {
+  let w = (6 + 7 * (0.5 + 0.5 * N(y * 0.019, 51.7))) * (1 - Math.min(0.3, y / 2500)) + Math.max(0, 12 - y) * 0.6;
+  return w * (VAR === 'canyon' ? 1 - 0.45 * chs(y) : VAR === 'maze' ? 1 - 0.5 * chs(y) : 1);
+};
+// a line from (x0, y0) down to (x1, y1), points every 4 m, swaying a little between its ends. ease: it leaves and
+// arrives going straight down, and crosses over in between
+function run(x0, y0, x1, y1, r0, r1, sw, ph, ease) {
+  const n = Math.max(2, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 4)), P = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, y = lerp(y0, y1, t);
+    P.push([lerp(x0, x1, ease ? sstep(0, 1, t) : t) + sw * Math.sin(Math.PI * t) * N(y * 0.025 + ph, 3.7 + ph), y, lerp(r0, r1, t) * (1 + 0.2 * N(y * 0.03 + ph, 9.1))]);
+  }
+  return P;
+}
+const shaftTo = (y0, y1) => { const P = []; for (let y = y0; y < y1; y += 4) P.push([shx(y), y, shr(y)]); P.push([shx(y1), y1, shr(y1)]); return P; };
+// a room: a rough oval, its edge broken by the same noise as the walls, and more of it
+function room(x, y, a, b, flr) {
+  const s = Math.min(a, b) * 0.9, ph = x * 0.13 + y * 0.07;
+  return { x, y, a, b, f: (xx, yy, wn) => {
+    const q = Math.hypot((xx - x) / a, (yy - y) / b) + 0.14 * N(xx * 0.035 + ph, yy * 0.035 + 41.1) + 0.05 * N(xx * 0.1 + 3.3, yy * 0.1 + ph);
+    let o = (1 - q) * s + wn * 1.4;
+    if (flr != null) o = Math.min(o, flr + 3 * N(xx * 0.03 + 7.7, 1.1) + 0.8 * N(xx * 0.13 + 1.9, 4.4) - yy);   // a floor, roughly level
+    return o;
+  } };
+}
+function cave(x, y, real) {
+  const c = { x, y, real, ph: CAV.length * 17.3 };
+  c.fl = xx => y + 2.4 + 1.6 * N(xx * 0.11 + 211.7, 31.3 + c.ph) + 0.6 * N(xx * 0.37 + 17.1, 77.7);
+  CAV.push(c); return c;
+}
+// the main way's x at depth y, before the table below exists
+function mainX(P, y) {
+  for (let i = 0; i < P.length - 1; i++) if (P[i + 1][1] >= y) { const a = P[i], b = P[i + 1], t = (y - a[1]) / (b[1] - a[1] || 1); return lerp(a[0], b[0], Math.max(0, Math.min(1, t))); }
+  return P[P.length - 1][0];
+}
+// nearest any other tube's centre comes to the points of P (from its k-th point on)
+function clearOf(P, k, tubes) {
+  let m = 1e9;
+  for (let i = k; i < P.length; i++) for (const t of tubes) for (const g of t.segs) {
+    if (P[i][0] < g.x0 - 60 || P[i][0] > g.x1 + 60 || P[i][1] < g.y0 - 60 || P[i][1] > g.y1 + 60) continue;
+    m = Math.min(m, dSeg(P[i][0], P[i][1], g.ax, g.ay, g.bx, g.by) - g.rm);
+  }
+  return m;
+}
+function world(r) {
+  TB = []; RMS = []; SPI = []; CAV = []; VO = null; ROOTS = [];
+  let main = [];
+  if (SITE === 'shaft') {
+    SRC_Y = 400; main = shaftTo(-10, SRC_Y - 6);
+    addTube(main, 'main'); cave(shx(SRC_Y - 6), SRC_Y, true);
+  } else if (SITE === 'fork') {
+    // one trench to a depth, then two or three arms, each ending in its own cave, wide apart
+    const yF = 100 + r() * 60, K = r() < 0.5 ? 2 : 3, xF = shx(yF), rF = shr(yF);
+    let arms = [];
+    for (let tries = 0; tries < 40; tries++) {
+      const dirs = K === 2 ? [-1, 1] : [-1, 0, 1];
+      arms = dirs.map((d, i) => ({ x: xF + (d ? d * (62 + r() * 70) : (r() - 0.5) * 20), y: 318 + r() * 105, i }));
+      arms.forEach(a => { a.P = run(xF, yF, a.x, a.y - 6, rF, 5 + r() * 3, 12, a.i * 37.7 + 3.3, true); });
+      // no arm may run past another's cave, nor under its floor
+      let ok = true;
+      for (const a of arms) for (const b of arms) if (a !== b) {
+        if (Math.abs(a.x - b.x) < 70) ok = false;
+        for (const p of b.P) if (p[1] > a.y - 20 && p[1] < a.y + 30 && Math.abs(p[0] - a.x) < 40) ok = false;
+      }
+      if (ok) break;
+    }
+    const real = (r() * K) | 0;
+    SRC_Y = arms[real].y;
+    main = shaftTo(-10, yF).concat(arms[real].P.slice(1));
+    addTube(main, 'main');
+    arms.forEach((a, i) => { if (i !== real) addTube(a.P, 'arm'); cave(a.x, a.y, i === real); });
+    ROOTS.push(yF);
+    if (r() < 0.5) {   // a way across between two neighbouring arms, half way down
+      const s = arms.slice().sort((p, q) => p.x - q.x), j = (r() * (s.length - 1)) | 0, A = s[j], B = s[j + 1];
+      const yL = lerp(yF + 70, Math.min(A.y, B.y) - 45, 0.3 + r() * 0.5), xa = mainX(A.P, yL), xb = mainX(B.P, yL + 6);
+      addTube(run(xa, yL, xb, yL + 6, 3.6, 3.6, 3, 71.1, false), 'link'); ROOTS.push(yL);
+    }
+  } else if (SITE === 'rooms') {
+    // wide chambers, each a little to one side of the last, on narrow throats
+    SRC_Y = 380 + r() * 40;
+    const nR = 3 + (r() < 0.5 ? 1 : 0), step = (SRC_Y - 150) / nR, ctrl = [[shx(36), 36, shr(36)]];
+    let x = shx(36);
+    for (let i = 0; i < nR; i++) {
+      const a = 22 + r() * 16, b = 13 + r() * 8, cy = 92 + step * (i + 0.5) + (r() - 0.5) * step * 0.25;
+      x += (r() < 0.5 ? -1 : 1) * (14 + r() * 22);
+      RMS.push(room(x, cy, a, b, cy + b * (0.55 + r() * 0.2))); ctrl.push([x, cy, 4.5]);
+    }
+    ctrl.push([x + (r() - 0.5) * 16, SRC_Y - 6, 7]);
+    main = shaftTo(-10, 36);
+    for (let i = 0; i < ctrl.length - 1; i++) {
+      const [x0, y0, r0] = ctrl[i], [x1, y1, r1] = ctrl[i + 1], rt = 3.7 + r() * 1.2;
+      main = main.concat(run(x0, y0, x1, y1, i ? rt : r0, i === ctrl.length - 2 ? r1 : rt, 6, i * 13.1, true).slice(1));
+    }
+    addTube(main, 'main'); cave(main[main.length - 1][0], SRC_Y, true);
+    for (const m of RMS) if (r() < 0.65) {   // a point hanging from the roof, clear of the way through
+      const u = (r() < 0.5 ? -1 : 1) * m.a * (0.42 + r() * 0.3), top = m.y - m.b * Math.sqrt(1 - (u / m.a) ** 2) - 3;
+      SPI.push({ x0: m.x + u, y0: top, x1: m.x + u + (r() - 0.5) * 4, y1: top + m.b * (0.6 + r() * 0.45), r0: 3 + r() * 1.6, r1: 0.6 });
+    }
+  } else if (SITE === 'slope') {
+    // long galleries sloping down, back and forth, with a landing at each turn
+    const y0 = 36 + r() * 12;
+    main = shaftTo(-10, y0);
+    let x = shx(y0), y = y0, dir = r() < 0.5 ? -1 : 1, leg = 0;
+    while (y < 290) {
+      const dy = 55 + r() * 30, dx = dir * (90 + r() * 55), rr = 4.6 + r() * 2;
+      main = main.concat(run(x, y, x + dx, y + dy, rr, rr, 5, leg * 21.7 + 2.2, false).slice(1));
+      x += dx; y += dy; dir = -dir; leg++;
+      RMS.push(room(x, y + 1, 12 + r() * 5, 8 + r() * 3, y + 6));
+    }
+    SRC_Y = y + 55 + r() * 35;
+    main = main.concat(run(x, y, x + (r() - 0.5) * 14, SRC_Y - 6, 6, 7, 3, 99.9, true).slice(1));
+    addTube(main, 'main'); cave(main[main.length - 1][0], SRC_Y, true);
+  } else {
+    // abyss: a short trench, then a void, a dome over a level floor; the way crosses it to a pit
+    SRC_Y = 392 + r() * 28;
+    const yA = 72 + r() * 18, xA = shx(yA), y1 = SRC_Y - 46, a = 125 + r() * 25, b = (y1 - yA) / 2 + 16, cx = xA + (r() - 0.5) * 70, cy = yA + b - 6;
+    VO = { x: cx, y: cy, a, b, y0: yA, y1 };
+    RMS.push(room(cx, cy, a, b, y1));
+    const xG = cx + (r() < 0.5 ? -1 : 1) * a * (0.2 + r() * 0.45);
+    main = shaftTo(-10, yA + 4).concat(run(xA, yA + 4, xG, y1 - 2, 8, 8, 18, 5.5, false).slice(1), run(xG, y1 - 2, xG + (r() - 0.5) * 8, SRC_Y - 6, 6.5, 7, 3, 8.8, true).slice(1));
+    addTube(main, 'main'); cave(main[main.length - 1][0], SRC_Y, true);
+    const nS = 4 + ((r() * 4) | 0), far = (x, y, m) => main.every(p => Math.hypot(p[0] - x, p[1] - y) > m) && SPI.every(s => Math.hypot(s.x0 - x, s.y0 - y) > 26);
+    for (let k = 0; k < 60 && SPI.length < nS; k++) {   // spires from the floor, a few hanging from the dome
+      const x = cx + (r() * 2 - 1) * a * 0.88, up = r() < 0.72;
+      if (up) { const h = 30 + r() * 65, r0 = 6 + r() * 4; if (far(x, y1 - h * 0.5, r0 + 12) && far(x, y1 - h, r0 + 8)) SPI.push({ x0: x, y0: y1 + 8, x1: x + (r() - 0.5) * 10, y1: y1 - h, r0, r1: 1.2 }); }
+      else { const top = cy - b * Math.sqrt(Math.max(0, 1 - ((x - cx) / a) ** 2)), h = 20 + r() * 35, r0 = 5 + r() * 3; if (top > yA + 20 && far(x, top + h * 0.6, r0 + 10)) SPI.push({ x0: x, y0: top - 6, x1: x + (r() - 0.5) * 6, y1: top + h, r0, r1: 1 }); }
+    }
+  }
+  if (MIS === 'real') {   // what sings like the signal and is not: arms that end in caves, else pockets off to the side
+    let want = (r() < 0.5 ? 1 : 2) - (CAV.length - 1);
+    for (let k = 0; k < 80 && want > 0; k++) {
+      let P;
+      if (SITE === 'abyss') {   // another pit in the void's floor
+        const x = VO.x + (r() * 2 - 1) * VO.a * 0.8;
+        if (CAV.some(c => Math.abs(c.x - x) < 60)) continue;
+        P = run(x, VO.y1 - 2, x + (r() - 0.5) * 8, VO.y1 + 28 + r() * 16, 6, 6.5, 3, k * 3.1, true);
+      } else {
+        const yb = 165 + r() * (SRC_Y - 235), xb = mainX(main, yb), sd = r() < 0.5 ? -1 : 1;
+        if (VO && yb > VO.y0 - 20) continue;
+        if (ROOTS.some(q => Math.abs(q - yb) < 40) || RMS.some(m => Math.abs(m.y - yb) < m.b + 14)) continue;
+        P = run(xb, yb, xb + sd * (52 + r() * 34), yb + 26 + r() * 30, 4.4, 4.2, 5, k * 7.7 + 1.1, false);
+        if (clearOf(P, Math.ceil(P.length * 0.45), TB) < 14) continue;
+        ROOTS.push(yb);
+      }
+      if (CAV.some(c => Math.hypot(c.x - P[P.length - 1][0], c.y - P[P.length - 1][1]) < 70)) continue;
+      addTube(P, 'pocket'); const e = P[P.length - 1]; cave(e[0], e[1] + 6, false); want--;
+    }
+  }
+  buildGrid(); axTable();
+}
+// which tubes, rooms, caves and spires can matter in each cell of a 16 m grid
+function buildGrid() {
+  const prims = [];
+  for (const t of TB) for (const g of t.segs) { const m = g.rm + GM; prims.push(['s', g, g.x0 - m, g.y0 - m, g.x1 + m, g.y1 + m]); }
+  for (const m of RMS) prims.push(['m', m, m.x - m.a * 1.3 - 10, m.y - m.b * 1.3 - 10, m.x + m.a * 1.3 + 10, m.y + m.b * 1.3 + 10]);
+  for (const c of CAV) prims.push(['c', c, c.x - 30, c.y - 48, c.x + 30, c.y + 30]);
+  for (const p of SPI) { const m = p.r0 + 6; prims.push(['p', p, Math.min(p.x0, p.x1) - m, Math.min(p.y0, p.y1) - m, Math.max(p.x0, p.x1) + m, Math.max(p.y0, p.y1) + m]); }
+  let x0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (const q of prims) { x0 = Math.min(x0, q[2]); x1 = Math.max(x1, q[4]); y1 = Math.max(y1, q[5]); }
+  const gx0 = Math.floor(x0 / GC), gy0 = -2, nx = Math.floor(x1 / GC) - gx0 + 1, ny = Math.floor(y1 / GC) - gy0 + 1, cells = new Array(nx * ny);
+  for (const [k, o, a, b, c, d] of prims)
+    for (let j = Math.max(0, Math.floor(b / GC) - gy0); j <= Math.min(ny - 1, Math.floor(d / GC) - gy0); j++)
+      for (let i = Math.max(0, Math.floor(a / GC) - gx0); i <= Math.min(nx - 1, Math.floor(c / GC) - gx0); i++)
+        (cells[j * nx + i] || (cells[j * nx + i] = { s: [], m: [], c: [], p: [] }))[k].push(o);
+  GRID = { gx0, gy0, nx, ny, cells };
+}
+const cellAt = (x, y) => { const G = GRID, i = Math.floor(x / GC) - G.gx0, j = Math.floor(y / GC) - G.gy0; return i < 0 || j < 0 || i >= G.nx || j >= G.ny ? null : G.cells[j * G.nx + i]; };
+// the way down by depth: where it is, and how far open water reaches to the left and to the right of it
+function axTable() {
+  const n = Math.ceil(SRC_Y + 90), X = new Float32Array(n), L = new Float32Array(n), R = new Float32Array(n), P = TB[0].P;
+  for (let y = 0; y < n; y++) X[y] = mainX(P, y);
+  AXT = { n, X, L, R };
+  for (let y = 0; y < n; y++) for (const [A, sd] of [[L, -1], [R, 1]]) {
+    let w = 0;
+    while (w < 160 && terrain(X[y] + sd * (w + 1.5), y) > 0.3) w += 1.5;
+    A[y] = Math.max(3, w);
+  }
+}
+const axis = y => { const T = AXT, f = Math.max(0, Math.min(T.n - 1.001, y)), i = f | 0; return T.X[i] + (T.X[i + 1] - T.X[i]) * (f - i); };
+const halfW = (y, sd) => { const T = AXT, i = Math.max(0, Math.min(T.n - 1, Math.round(y))); return sd < 0 ? T.L[i] : sd > 0 ? T.R[i] : (T.L[i] + T.R[i]) / 2; };
+// how near the centre line of any tube is (the way through every tube is kept open, 3.2 m round its centre)
+function core(x, y) {
+  const q = cellAt(x, y);
+  let dc = 1e9;
+  if (q) for (const g of q.s) {
+    if (Math.max(g.x0 - x, x - g.x1, g.y0 - y, y - g.y1) >= dc) continue;
+    const t = Math.max(0, Math.min(1, ((x - g.ax) * g.vx + (y - g.ay) * g.vy) / g.l2));
+    dc = Math.min(dc, Math.hypot(x - g.ax - g.vx * t, y - g.ay - g.vy * t));
+  }
+  return dc;
+}
 function dSeg(px, py, ax, ay, bx, by) {
   const vx = bx - ax, vy = by - ay, t = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / (vx * vx + vy * vy)));
   return Math.hypot(px - ax - vx * t, py - ay - vy * t);
@@ -82,17 +303,42 @@ function dSeg(px, py, ax, ay, bx, by) {
 // > 0 open water, < 0 rock. The sea surface (y < 0) reflects like rock.
 function terrain(x, y) {
   if (y < 0) return y;
-  const dx = Math.abs(x - axis(y)), wn = 3.0 * N(x * 0.12, y * 0.12) + 0.45 * N(x * 0.31 + 40.5, y * 0.31 + 3.3), ch = TER === 'normal' || TER === 'abyss' ? 0 : chs(y);
-  let o = halfW(y) - dx + wn;
-  const cv = N(x * 0.028 + 91.1, y * 0.028 + 12.7), cvT = TER === 'canyon' ? 0.22 + 0.15 * ch : TER === 'maze' ? 0.22 - 0.1 * ch : 0.22;
-  if (cv > cvT) o += (cv - cvT) * 55;
-  if (TER === 'maze' || TER === 'canyon') {
-    const pl = N(x * 0.17 + 300.3, y * 0.17 + 70.9), plT = TER === 'maze' ? 0.5 - 0.1 * ch : 0.5;
-    if (pl > plT) o -= (pl - plT) * 28;
+  const q = cellAt(x, y);
+  if (!q) return -44;
+  const B = BI, wn = B.wa * N(x * B.wf, y * B.wf) + B.wb * N(x * B.wf2 + 40.5, y * B.wf2 + 3.3);
+  let o = -60, dc = 1e9;
+  for (const g of q.s) {   // the nearest tube wins; a segment whose box is already too far to beat it is passed over
+    const lb = Math.max(g.x0 - x, x - g.x1, g.y0 - y, y - g.y1, 0);
+    if (g.rm - lb <= o && lb >= Math.min(dc, 3.2)) continue;
+    const t = Math.max(0, Math.min(1, ((x - g.ax) * g.vx + (y - g.ay) * g.vy) / g.l2)), d = Math.hypot(x - g.ax - g.vx * t, y - g.ay - g.vy * t);
+    if (d < dc) dc = d;
+    const v = g.ar + (g.br - g.ar) * t - d;
+    if (v > o) o = v;
   }
-  // a maze: worm tunnels along one contour of a slow noise, cut here and there by the rock above
-  if (TER === 'maze' && ch > 0.01 && dx < 55) o = Math.max(o, 2.7 - Math.abs(N(x * 0.045 + 500.5, y * 0.045 + 77.7)) * 38 - (1 - ch) * 8);
-  o = Math.max(o, 3.2 - dx);
+  o += wn;
+  const ch = VAR === 'plain' ? 0 : chs(y);
+  if (o > -GM) {   // pockets off to the side: a slow noise opens the wall back, here and there
+    const cv = N(x * 0.028 + 91.1, y * 0.028 + 12.7), cvT = VAR === 'canyon' ? B.cvT + 0.15 * ch : VAR === 'maze' ? B.cvT - 0.1 * ch : B.cvT;
+    if (cv > cvT) o += (cv - cvT) * B.ca;
+  }
+  for (const m of q.m) o = smax(o, m.f(x, y, wn), 5);
+  if (VAR !== 'plain' && ch > 0.01) {
+    const pl = N(x * 0.17 + 300.3, y * 0.17 + 70.9), plT = VAR === 'maze' ? 0.5 - 0.1 * ch : 0.5;
+    if (pl > plT) o -= (pl - plT) * 28;
+    // a maze: worm tunnels along one contour of a slow noise, cut here and there by the rock above
+    if (VAR === 'maze' && Math.abs(x - axis(y)) < 55) o = Math.max(o, 2.7 - Math.abs(N(x * 0.045 + 500.5, y * 0.045 + 77.7)) * 38 - (1 - ch) * 8);
+  }
+  for (const p of q.p) {   // a spire: rock standing in open water, thick at its root (never across the kept way)
+    const vx = p.x1 - p.x0, vy = p.y1 - p.y0, t = Math.max(0, Math.min(1, ((x - p.x0) * vx + (y - p.y0) * vy) / (vx * vx + vy * vy)));
+    o = Math.min(o, Math.hypot(x - p.x0 - vx * t, y - p.y0 - vy * t) - lerp(p.r0, p.r1, t) + wn * 0.5);
+  }
+  for (const c of q.c) if (Math.abs(x - c.x) < 30 && y > c.y - 48) {
+    // a cave where a tube ends: the same rough rock at its edge, a soft uneven floor of silt
+    const hall = 12.5 - Math.hypot((x - c.x) * 0.9, (y - c.y + 6) * 1.35) + wn * 1.4;
+    o = smin(smax(o, hall, 5), c.fl(x) - y, 3.5);
+  }
+  for (const s of SEC) if (s.shape && x > s.x0 && x < s.x1 && y > s.y0 && y < s.y1) o = s.shape(x, y, o);
+  o = Math.max(o, 3.2 - dc);   // the way through every tube stays open, whatever stands or lies across it
   const R = EV.rock;
   if (R && Math.abs(y - R.y) < 24) {
     if (R.on) { const rb = Math.abs(y - R.y) - 3.4 - 0.9 * N(x * 0.35 + 9.9, 4.4); if (rb < 0 && Math.abs(x - R.ax) < R.w) o = Math.min(o, rb); }
@@ -100,15 +346,9 @@ function terrain(x, y) {
     for (let i = 0; i < 4; i++) dp = Math.min(dp, dSeg(x, y, R.pts[i][0], R.pts[i][1], R.pts[i + 1][0], R.pts[i + 1][1]));
     o = Math.max(o, 2.8 - dp);
   }
-  if (y >= SRC_Y - 40) {
-    // the trench opens into a cave at the bottom: the same rough rock at its edge, a soft uneven floor of silt
-    const hall = 12.5 - Math.hypot((x - axis(SRC_Y)) * 0.9, (y - SRC_Y + 6) * 1.35) + wn * 1.4;
-    o = smin(smax(o, hall, 5), floorY(x) - y, 3.5);
-  }
-  for (const s of SEC) if (s.shape && x > s.x0 && x < s.x1 && y > s.y0 && y < s.y1) o = s.shape(x, y, o);
   return o;
 }
-const floorY = x => SRC_Y + 2.4 + 1.6 * N(x * 0.11 + 211.7, 31.3) + 0.6 * N(x * 0.37 + 17.1, 77.7);
+const floorY = x => { const c = CAV.find(q => q.real) || CAV[0]; return c.fl(x); };
 function smax(a, b, k) { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.max(a, b) + h * h * k * 0.25; }
 function smin(a, b, k) { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; }
 // things down there are solid as well, once they are near enough to matter
@@ -116,6 +356,7 @@ function open(x, y) {
   let o = terrain(x, y);
   for (const c of nearC) {
     if (Math.abs(x - c.x) > c.r + 2.5 || Math.abs(y - c.y) > c.r + 2.5) continue;
+    if (c.carve) { o = Math.max(o, clawCut(c, x, y)); continue; }
     const d = sdThing(c, x, y);
     if (d < o) o = d;
   }
@@ -138,6 +379,7 @@ function cast(px, py, a, maxR) {
   return -1;
 }
 function los(ax, ay, bx, by) {
+  if (clouds.length && fogged(ax, ay, bx, by)) return false;
   const d = Math.hypot(bx - ax, by - ay), n = Math.ceil(d / 0.5);
   for (let i = 1; i < n; i++) if (open(ax + (bx - ax) * i / n, ay + (by - ay) * i / n) < 0) return false;
   return true;
@@ -146,22 +388,32 @@ function los(ax, ay, bx, by) {
 /* ---------- things down there: identified by echo, logged by number ---------- */
 const KIND = {
   vent: { name: '열수구', need: 2, r: 3.6, clr: 1.2, base: 3.6 },
+  chimney: { name: '굴뚝', need: 2, r: 8, clr: 1.4, base: 7.8 },
   pillars: { name: '기둥열', need: 2, r: 5.6, clr: 1.2, base: 3.4 },
   frame: { name: '구조물', need: 3, r: 5, clr: 5.2 },
   ring: { name: '고리', need: 3, r: 4.4, clr: 4.6 },
+  cable: { name: '케이블', need: 2, r: 10, clr: 1.2 },
+  claw: { name: '긁힌 자국', need: 2, r: 5, clr: 0 },
   wreck: { name: '탐사정 잔해', need: 3, r: 4.2, clr: 1.4, base: 2.6, wall: true },
   giant: { name: '대형 생물', need: 2, r: 5, clr: 0 },
+  bell: { name: '부유체', need: 2, r: 6, clr: 0 },
   ghost: { name: '식별 불가', need: 99, r: 1.8, clr: 2.4 },
   cache: { name: '상자', need: 2, r: 1.3, clr: 1.0, base: 1.0 },
   sos: { name: '구조 부표', need: 2, r: 1.3, clr: 0 },
+  tow: { name: '조난정', need: 2, r: 1.6, clr: 0 },
   // a secret: something very large that goes by (see the secrets section)
   pass: { name: '지나가는 것', need: 2, r: 7, clr: 0 },
 };
-const SRC_Y = 400;   // where the signal comes from: the floor of the trench
+// what each ground has to show, shallow, middle and deep
+const SETS = {
+  rock: [['pillars', 'vent', 'cable'], ['pillars', 'frame', 'ring', 'cable'], ['frame', 'ring', 'wreck', 'wreck']],
+  vent: [['vent', 'chimney', 'vent'], ['chimney', 'vent', 'frame', 'pillars'], ['chimney', 'ring', 'wreck', 'vent']],
+  silt: [['claw', 'pillars', 'ring'], ['claw', 'frame', 'ring', 'cable'], ['claw', 'wreck', 'wreck', 'frame']],
+};
 let things = [], nearC = [], giants = [], nextC = 30, giantAt = 70, ids = 0, crng = rng(1), log = [], SRCW = null, B = null;
 const pad2 = n => String(Math.max(0, n | 0)).padStart(2, '0');
-// what is left of an earlier dive goes by that dive's number
-const thingName = c => c.prev != null ? '잠수 ' + pad2(c.prev) + (c.kind === 'cache' ? ' 상자' : '') : KIND[c.kind].name;
+// what is left of an earlier dive goes by that dive's number; so does the one that is not there, once it is known
+const thingName = c => c.prev != null ? '잠수 ' + pad2(c.prev) + (c.kind === 'cache' ? ' 상자' : '') : c.self ? '잠수 ' + pad2(S.dive) : KIND[c.kind].name;
 // earlier dives: where each one ended, and where a box was left behind
 let past = [];
 try { past = JSON.parse(localStorage.getItem('simhae-past') || '[]').filter(p => p && isFinite(p.y)); } catch (e) { past = []; }
@@ -170,6 +422,10 @@ function sdThing(c, x, y) {
   const dx = x - c.x, dy = y - c.y, lx = dx * c.cs + dy * c.sn, ly = -dx * c.sn + dy * c.cs;
   switch (c.kind) {
     case 'vent': { const t = Math.max(-2.6, Math.min(2.6, ly)); return (Math.hypot(lx, ly - t) - (0.55 + (t + 2.6) * 0.18)) * 0.85; }
+    case 'chimney': {   // a tall stack, knotted where it grew in fits, narrowing to its mouth
+      const t = Math.max(0, Math.min(1, (7.8 - ly) / 15.6)), k = Math.sin(t * 8.5 + c.ph) ** 2;
+      return Math.max(Math.abs(lx) - (lerp(2.5, 0.75, t) + 0.55 * k * (1 - t * 0.6)), ly - 7.8, -7.8 - ly) * 0.8;
+    }
     case 'pillars': {
       let d = 1e9;
       for (let i = 0; i < 4; i++) { const h = [4.5, 6, 3, 5][i], py = Math.max(2.8 - h, Math.min(2.8, ly)); d = Math.min(d, Math.hypot(lx - (i - 1.5) * 2.5, ly - py) - 0.5); }
@@ -181,23 +437,41 @@ function sdThing(c, x, y) {
       return Math.abs(Math.hypot(Math.max(bx, 0), Math.max(by, 0)) + Math.min(Math.max(bx, by), 0)) - 0.35;
     }
     case 'ring': return Math.abs(Math.atan2(ly, lx)) < 0.42 ? 0.6 : Math.abs(Math.hypot(lx, ly) - 3.8) - 0.4;
+    case 'cable': {   // from the rock above, down to a weight that hangs clear
+      const t = Math.max(-c.L / 2, Math.min(c.L / 2 - 1.6, dy));
+      return Math.min(Math.hypot(dx, dy - t) - 0.32, Math.max(Math.abs(dx) - 0.9, Math.abs(dy - c.L / 2 + 0.8) - 0.8));
+    }
     case 'wreck': return (Math.abs(lx) * 2.4 + Math.abs(ly) * 3.6 - 8.64) / 4.33;   // a rhombus with our own craft's proportions
     case 'cache': return Math.max(Math.abs(lx), Math.abs(ly)) - 0.9;
+    case 'tow': return (Math.abs(lx) * 2.4 + Math.abs(ly) * 3.6 - 4.6) / 4.33;   // our own shape, smaller
+    case 'ghost': return (Math.abs(lx) * 2.4 + Math.abs(ly) * 3.6 - 4.6) / 4.33;
     case 'sos': { const t = Math.max(-0.8, Math.min(0.8, ly)); return Math.hypot(lx, ly - t) - 0.5; }
     default: return Math.hypot(dx, dy) - c.r;
   }
 }
+// claw marks: slits cut into a wall, side by side, all at one slant. They open the rock, so they are read as a widening
+function clawCut(c, x, y) {
+  let o = -9;
+  for (const s of c.cuts) o = Math.max(o, s[4] - dSeg(x, y, s[0], s[1], s[2], s[3]));
+  return o;
+}
 function mkThing(kind, x, y, rot) {
   const K = KIND[kind];
-  return { kind, x, y, r: K.r, need: K.need, got: 0, id: 0, rot, cs: Math.cos(rot), sn: Math.sin(rot), solid: true, seen: -99, lab: -99, gone: 0 };
+  return { kind, x, y, r: K.r, need: K.need, got: 0, id: 0, rot, cs: Math.cos(rot), sn: Math.sin(rot), solid: true, seen: -99, lab: -99, gone: 0, ph: Math.random() * 6 };
 }
-// clear of the dive line, and if it stands on something, set down on the floor below or against the wall beside
-function placeThing(kind, y0, spread = 30, prev = null) {
+// clear of every way through, and if it stands on something, set down on the floor below or against the wall beside.
+// Beside the way down at about depth y0, or with tb, beside that tube at about y0 metres along it
+function placeThing(kind, y0, spread = 30, prev = null, tb = null) {
   const K = KIND[kind];
   for (let k = 0; k < 150; k++) {
-    let y = y0 + (crng() - 0.5) * spread, rot = (crng() - 0.5) * (kind === 'wreck' ? 0.5 : 0.2);
+    let x, y, rot = (crng() - 0.5) * (kind === 'wreck' ? 0.5 : 0.2);
     const side = crng() < 0.5 ? -1 : 1;
-    let x = axis(y) + side * (K.r + 3.6 + crng() * (halfW(y) + 16));
+    if (tb) {
+      const [px, py, pr, tx, ty] = tubeAt(tb, y0 + (crng() - 0.5) * spread), off = K.r + 3.6 + crng() * (pr + 12);
+      x = px - ty * side * off; y = py + tx * side * off;
+    } else { y = y0 + (crng() - 0.5) * spread; x = axis(y) + side * (K.r + 3.6 + crng() * (halfW(y, side) + 16)); }
+    if (kind === 'cable') { if (!hang(x, y)) continue; return true; }
+    if (kind === 'claw') { if (!scratch(x, y, side)) continue; return true; }
     if (terrain(x, y) < K.r * 0.5) continue;
     if (K.base) {
       let set = false;
@@ -209,66 +483,149 @@ function placeThing(kind, y0, spread = 30, prev = null) {
       if (!set) continue;
     }
     const c = mkThing(kind, x, y, rot);
-    let ok = terrain(x, y) > K.clr && Math.abs(x - axis(y)) > 3.6 && y < SRC_Y - 24;   // the cave below holds only the one wreck
-    for (const o of things) if (ok && Math.hypot(o.x - x, o.y - y) < o.r + K.r + 2) ok = false;
-    for (const q of SEC) if (ok && !prev && q.shape && x > q.x0 - K.r && x < q.x1 + K.r && y > q.y0 - K.r && y < q.y1 + K.r) ok = false;   // nor anywhere in a secret place (what an earlier dive left may lie there)
-    const R = EV.rock;   // nor across the way round a rockfall
-    if (ok && R && Math.abs(y - R.y) < 24 + K.r) for (let i = 0; i < 4; i++) if (dSeg(x, y, R.pts[i][0], R.pts[i][1], R.pts[i + 1][0], R.pts[i + 1][1]) < K.r + 3.4) ok = false;
-    for (let a = 0; ok && a < 8; a++) {   // nothing of it may sit across the guaranteed corridor
-      const px = x + Math.cos(a / 8 * TAU) * K.r, py = y + Math.sin(a / 8 * TAU) * K.r;
-      if (Math.abs(px - axis(py)) < 3.4 && sdThing(c, px, py) < 0.5) ok = false;
-    }
-    if (ok) {
-      if (prev) { c.prev = prev.n; c.pT = S.t + 4 + crng() * 6; }
-      things.push(c); return true;
-    }
+    if (!fits(c, K.clr, prev)) continue;
+    if (prev) { c.prev = prev.n; c.pT = S.t + 4 + crng() * 6; }
+    things.push(c); return true;
   }
   return false;
 }
+// nothing across the kept way of any tube, nor in a cave (the caves hold what signals), nor on another thing, nor in a
+// secret place (what an earlier dive left may lie there), nor across the way round a rockfall
+function fits(c, clr, prev) {
+  const K = KIND[c.kind], x = c.x, y = c.y;
+  if (clr && terrain(x, y) <= clr) return false;
+  if (core(x, y) < 3.6 || CAV.some(q => Math.hypot(q.x - x, q.y - y) < 26) || y > SRC_Y - 20) return false;
+  for (const o of things) if (Math.hypot(o.x - x, o.y - y) < o.r + K.r + 2) return false;
+  for (const q of SEC) if (!prev && q.shape && x > q.x0 - K.r && x < q.x1 + K.r && y > q.y0 - K.r && y < q.y1 + K.r) return false;
+  const R = EV.rock;
+  if (R && Math.abs(y - R.y) < 24 + K.r) for (let i = 0; i < 4; i++) if (dSeg(x, y, R.pts[i][0], R.pts[i][1], R.pts[i + 1][0], R.pts[i + 1][1]) < K.r + 3.4) return false;
+  if (c.kind === 'cable') { for (let q = -c.L / 2; q <= c.L / 2; q += 1) if (core(x, y + q) < 3.6) return false; return true; }
+  // the centre line of every tube nearby stays clear by more than the craft's width: a gallery that runs sideways
+  // passes a thing set beside the way down, so the way itself is what is checked
+  if (c.solid) for (const t of TB) for (const g of t.segs) {
+    if (g.x0 > x + K.r + 3 || g.x1 < x - K.r - 3 || g.y0 > y + K.r + 3 || g.y1 < y - K.r - 3) continue;
+    const n = Math.ceil(Math.sqrt(g.l2) / 0.6);
+    for (let i = 0; i <= n; i++) { const px = g.ax + g.vx * i / n, py = g.ay + g.vy * i / n; if (Math.hypot(px - x, py - y) < K.r + 3 && sdThing(c, px, py) < 1.8) return false; }
+  }
+  for (let a = 0; a < 8; a++) {
+    const px = x + Math.cos(a / 8 * TAU) * K.r, py = y + Math.sin(a / 8 * TAU) * K.r;
+    if (core(px, py) < 3.4 && sdThing(c, px, py) < 0.5) return false;
+  }
+  return true;
+}
+// a cable: up from (x, y) to the first rock overhead, if there is rock within reach, and it hangs clear all the way
+function hang(x, y) {
+  if (terrain(x, y) < 3) return false;
+  let top = y;
+  while (top > y - 120 && terrain(x, top) > 0) top -= 1;
+  if (terrain(x, top) > 0 || top < 6 || y - top < 16) return false;
+  for (let q = top + 2; q < y + 1; q += 1.5) if (terrain(x - 1.2, q) < 0.5 || terrain(x + 1.2, q) < 0.5) return false;
+  const c = mkThing('cable', x, (top + y) / 2, 0);
+  c.L = y - top + 1; c.r = c.L / 2 + 1;
+  if (!fits(c, 0, null)) return false;
+  things.push(c); return true;
+}
+// claw marks: from open water at (x, y), across to the wall on side sd; it must be a plain stretch of wall
+function scratch(x, y, sd) {
+  if (terrain(x, y) < 2) return false;
+  let w = x;
+  while (Math.abs(w - x) < 40 && terrain(w, y) > 0) w += sd * 0.5;
+  if (terrain(w, y) > 0) return false;
+  const [gx, gy] = grad(w, y), gl = Math.hypot(gx, gy) || 1, nx = -gx / gl, ny = -gy / gl, tx = -ny, ty = nx;   // n: into the rock
+  for (const s of [-4, -2, 2, 4]) { const v = terrain(w + tx * s, y + ty * s); if (Math.abs(v) > 1.4) return false; }
+  const c = mkThing('claw', w - nx * 2, y - ny * 2, 0), sl = (crng() - 0.5) * 1.2, cuts = [];
+  for (let i = 0; i < 4; i++) {
+    const u = (i - 1.5) * 1.9, d0 = -0.6, d1 = 3.6 + crng() * 2.4 - Math.abs(i - 1.5) * 0.5;
+    cuts.push([w + tx * u + nx * d0, y + ty * u + ny * d0, w + tx * (u + sl * 2.2) + nx * d1, y + ty * (u + sl * 2.2) + ny * d1, 0.42]);
+  }
+  c.cuts = cuts; c.solid = false; c.carve = true;
+  if (!fits(c, 0, null)) return false;
+  things.push(c); return true;
+}
 function genThings() {
   while (nextC < Math.min(sub.y + 130, SRC_Y - 25)) {
-    const y0 = nextC, set = y0 < 120 ? ['vent', 'vent', 'pillars'] : y0 < 300 ? ['pillars', 'frame', 'ring', 'vent'] : ['frame', 'ring', 'wreck', 'wreck'];
+    const y0 = nextC, S3 = SETS[BIO], set = y0 < 120 ? S3[0] : y0 < 300 ? S3[1] : S3[2];
     nextC += 50 + crng() * 30;
     placeThing(set[(crng() * set.length) | 0], y0) || placeThing('vent', y0);
   }
-  if (things.length > 40) things = things.filter(c => c.y > sub.y - 250);
-  nearC = things.filter(c => c.solid && Math.abs(c.y - sub.y) < 75);
+  if (things.length > 60) things = things.filter(c => c.y > sub.y - 250 || c.tb);
+  nearC = things.filter(c => (c.solid || c.carve) && Math.abs(c.y - sub.y) < 75 + c.r && Math.abs(c.x - sub.x) < 80 + c.r);
+}
+// the arms, pockets and links that are not the way down get theirs all at once
+function sideThings() {
+  for (const t of TB) if (t.kind !== 'main') for (let s = 30; s < t.len - 20; s += 55 + crng() * 25) {
+    const [, y] = tubeAt(t, s), S3 = SETS[BIO], set = y < 120 ? S3[0] : y < 300 ? S3[1] : S3[2], n0 = things.length;
+    placeThing(set[(crng() * set.length) | 0], s, 20, null, t);
+    for (let i = n0; i < things.length; i++) things[i].tb = true;
+  }
 }
 function hitThing(c) {
   c.seen = S.t;
-  if (c.kind === 'ghost') { if (c.solid) { if (!c.gone) c.gone = S.t + 0.7; } else c.lab = S.t; return; }
+  if (c.kind === 'ghost') { if (!c.self && !c.gone) c.gone = S.t + 0.7; return; }
   if (c.id) return;
   if (++c.got >= c.need) { c.id = ++ids; c.lab = S.t; log.push(thingName(c)); sfx.chime(); if (c.kind === 'sos' && EV.sos) EV.sos.done = true; } else sfx.blip();
 }
-// something large and slow that passes by, early on
+// something large and slow that passes by, early on: a long one that rises past, or a bell that drifts and pulses
 const gR = j => 2.6 * (1 - j / 14) + 0.7, pR = j => 4.4 * (1 - j / 28) + 1.0;
+const besideW = (y, sd) => Math.min(16, Math.max(5, halfW(y, sd) * 0.55));
 function newGiant() {
-  const side = Math.random() < 0.5 ? -1 : 1, y = sub.y + 48, x = axis(y) + side * Math.max(5, halfW(y) * 0.55), seg = [];
-  for (let i = 0; i < 14; i++) seg.push({ x, y: y + i * 2.2 });
-  giants.push({ kind: 'giant', seg, side, vy: -1.4, need: 2, got: 0, id: 0, seen: -99, lab: -99, flee: false, ph: Math.random() * TAU, r: 5 });
+  const side = Math.random() < 0.5 ? -1 : 1, y = sub.y + 48, x = axis(y) + side * besideW(y, side), seg = [], bell = Math.random() < 0.5;
+  for (let i = 0; i < (bell ? 6 : 14); i++) seg.push({ x, y: y + i * 2.2 });
+  giants.push({ kind: bell ? 'bell' : 'giant', seg, side, vy: bell ? -0.7 : -1.4, need: 2, got: 0, id: 0, seen: -99, lab: -99, flee: false, ph: Math.random() * TAU, r: bell ? 6 : 5, gap: bell ? 1.6 : 2.2 });
 }
 function stepGiant(c, dt) {
-  const h = c.seg[0];
-  if (c.flee) c.vy += (-7 - c.vy) * Math.min(1, dt * 0.8);
-  else if (c.shy || Math.hypot(h.x - sub.x, h.y - sub.y) < 20) { c.shy = true; c.vy += (-3.6 - c.vy) * Math.min(1, dt * 0.7); }
-  let tx = axis(h.y) + c.side * Math.max(5, halfW(h.y) * 0.55) + Math.sin(S.t * 0.5 + c.ph) * 2;
+  const h = c.seg[0], bell = c.kind === 'bell';
+  if (c.flee) c.vy += ((bell ? -3 : -7) - c.vy) * Math.min(1, dt * 0.8);
+  else if (c.shy || Math.hypot(h.x - sub.x, h.y - sub.y) < 20) { c.shy = true; c.vy += ((bell ? -1.6 : -3.6) - c.vy) * Math.min(1, dt * 0.7); }
+  let tx = axis(h.y) + c.side * besideW(h.y, c.side) + Math.sin(S.t * 0.5 + c.ph) * 2;
   const dx = h.x - sub.x, dy = h.y - sub.y, d = Math.hypot(dx, dy);
   if (d < 9) tx += (dx >= 0 ? 1 : -1) * (9 - d) * 2;   // it gives the craft room
   if (c.shy) tx += c.side * 3;
-  h.x += (tx - h.x) * Math.min(1, dt * 0.6); h.y += c.vy * dt;
+  // a bell rises in pulses: a push as it closes, a drift as it opens
+  const pu = bell ? 0.4 + 1.4 * Math.max(0, Math.sin(S.t * 1.3 + c.ph)) ** 3 : 1;
+  h.x += (tx - h.x) * Math.min(1, dt * 0.6); h.y += c.vy * pu * dt;
   for (let j = 1; j < c.seg.length; j++) {
-    const a = c.seg[j - 1], s = c.seg[j], ex = s.x - a.x, ey = s.y - a.y, el = Math.hypot(ex, ey);
+    const a = c.seg[j - 1], s = c.seg[j], ex = s.x - a.x, ey = s.y - a.y + (bell ? 0.4 : 0), el = Math.hypot(ex, ey);
     const gp = c.gap || 2.2;
     if (el > gp) { s.x = a.x + ex / el * gp; s.y = a.y + ey / el * gp; }
   }
 }
+// the bell, as a ping finds it: a dome that opens and closes, and what trails under it
+function bellPts(c) {
+  const h = c.seg[0], o = 1 + 0.16 * Math.sin(S.t * 1.3 + c.ph + Math.PI), out = [];
+  for (let i = 0; i <= 12; i++) { const a = Math.PI + i / 12 * Math.PI; out.push([h.x + Math.cos(a) * 3.6 * o, h.y + Math.sin(a) * 2.6 - (1 - o) * 2]); }
+  for (const sd of [-1, 1]) out.push([h.x + sd * 3.9 * o, h.y + 0.5], [h.x + sd * 3.4 * o, h.y + 1.1]);
+  for (let f = 0; f < 4; f++) {
+    const fx = (f - 1.5) * 1.3 * o;
+    for (let j = 1; j < c.seg.length; j++) { const s = c.seg[j]; out.push([s.x + fx * (1 - j * 0.08) + Math.sin(S.t * 0.9 + f + j * 0.7) * 0.5 * j * 0.3, s.y + 1.4]); }
+  }
+  return out;
+}
 // a tear across the picture: short, and it says nothing about distance (the steady noise does that)
 function tear(v) { S.glitch = Math.max(S.glitch || 0, v); sfx.tear(v); }
-// phase 1: things that are not there
+// what cannot be identified: a contact like our own craft, ahead on the way down, going the same way. A ping makes it
+// go out; held still near it, it is heard pinging, with our ping. Then it has a number: this dive's
 function spawnGhost() {
+  if (things.some(c => c.kind === 'ghost' && !c.gone && !c.self)) return;
   for (let k = 0; k < 40; k++) {
-    const y = sub.y + 20 + Math.random() * 22, x = axis(y) + (Math.random() * 2 - 1) * (halfW(y) + 10);
-    if (terrain(x, y) > 3 && Math.hypot(x - sub.x, y - sub.y) > 18) { things.push(mkThing('ghost', x, y, 0)); return; }
+    const y = sub.y + 22 + Math.random() * 20, x = axis(y) + (Math.random() * 2 - 1) * Math.min(halfW(y) + 4, 20);
+    if (terrain(x, y) > 3 && Math.hypot(x - sub.x, y - sub.y) > 18) { const c = mkThing('ghost', x, y, 0); c.solid = false; c.t0 = S.t; c.lt = 0; c.pT = S.t + 2; things.push(c); return; }
+  }
+}
+function stepGhosts(dt) {
+  for (const c of things) {
+    if (c.kind !== 'ghost' || c.gone) continue;
+    if (S.t - c.t0 > 45 && !c.self || c.self && S.t - c.lab > 14) { c.gone = S.t; continue; }
+    const d = Math.hypot(c.x - sub.x, c.y - sub.y), held = S.lis > 0.5 && d < 52;   // listened to, it all but stops
+    const ty = Math.min(SRC_Y - 14, c.y + 8), tx = axis(ty), l = Math.hypot(tx - c.x, ty - c.y) || 1, sp = c.self || held ? 0.3 : 1.5;
+    c.x += (tx - c.x) / l * sp * dt; c.y += (ty - c.y) / l * sp * dt;
+    if (S.lis > 0.8 && d < 42) {   // held still near it: its ping, our ping, faint
+      if (S.t >= c.pT) { c.pT = S.t + 2.6; sfx.beacon(d, 0.38); earAdd(c.x, c.y, 0.9, 120, 1); }
+      if (!c.self && (c.lt += dt) > 2.4) {
+        c.self = true; c.id = ++ids; c.lab = S.t; c.seen = S.t; log.push(thingName(c)); sfx.chime();
+        if (!S.found.includes('self')) found({ k: 'self' }, true);
+      }
+    }
   }
 }
 function ghostBlob() {
@@ -281,53 +638,172 @@ function ghostBlob() {
     }
   }
 }
-// the box in the wreck below: taken by staying close, carried up, dropped by holding the craft
-function take() {
+// where a sound came from, shown at the edge of the glass: a signal (filled), or the thing (an outline)
+function mark(a, t, k) { S.marks.push({ a, t, k: k || 'sig' }); if (S.marks.length > 8) S.marks.shift(); }
+const markAt = (x, y, t, k) => mark(Math.atan2(y - sub.y, x - sub.x), t, k);
+
+/* ---------- the task ---------- */
+// get: the box from the wreck below. real: the same, but two or three call the same call, and only one is ours.
+// save: a craft below, alive, calling; tow it up. set: take a listener down past a depth and leave it there.
+// Whichever it is, the moment it is done the thing below knows: it roars, the water shakes, and it comes.
+// SIG: what calls this dive. TOW: the craft to be towed. DEV_Y: how deep the listener must go
+let SIG = [], TOW = null, DEV_Y = 0;
+const MN = { get: '회수', real: '회수', save: '구조', set: '설치' };
+function missionLine() {
+  if (MIS === 'real') return '신호 ' + ['', '', '둘', '셋'][SIG.length] + ' · 진짜는 하나';
+  if (MIS === 'set') return '설치 · ' + DEV_Y + ' m 아래';
+  return MN[MIS];
+}
+function setupMission() {
+  SIG = []; TOW = null; DEV_Y = 0;
+  const real = CAV.find(c => c.real);
+  if (MIS === 'get' || MIS === 'real') SIG.push({ x: SRCW.x, y: SRCW.y, real: true, t: S.t + 3 });
+  if (MIS === 'real') for (const c of CAV) if (!c.real) {   // the thing, curled in a cave, singing the call
+    const y = c.fl(c.x) - 2.2, b = newBeast(c.x, y);
+    b.dorm = true; b.trap = true; b.lure = true; b.hx = c.x; b.hy = y; beasts.push(b);
+    SIG.push({ x: c.x, y, real: false, b, t: S.t + 3 + 2 + Math.random() * 5 });
+  }
+  if (MIS === 'save') {
+    const x = real.x - (SRCW.x - real.x), y = real.fl(x) - 1.5;
+    TOW = { x, y, vx: 0, vy: 0, on: false, lost: false, armed: false, hold: 0 };
+    things.push(TOW.c = mkThing('tow', x, y, 0));
+    SIG.push({ x, y, real: true, sos: true, t: S.t + 3 });
+  }
+  if (MIS === 'set') { DEV_Y = Math.round(SRC_Y * 0.72 / 10) * 10; S.carry = true; }
+}
+// what calls: ours steady (in the quiet, every seven seconds or so; later less evenly), the false ones a shade off and
+// a little unsteady, and too eager: a ping is answered, a moment later, by every false one in earshot
+function sigStep() {
+  for (const q of SIG) {
+    if (q.done || S.t < q.t) continue;
+    if (q.b && !q.b.dorm) { q.done = true; continue; }
+    const d = Math.hypot(q.x - sub.x, q.y - sub.y);
+    if (q.sos) { if (d < 300) sfx.sos(d); }
+    else sfx.signal(d, S.phase === 1, !q.real);
+    markAt(q.x, q.y, S.t, 'sig'); earAdd(q.x, q.y, 1.4, 650, 1);
+    q.t = S.t + (S.phase === 0 ? 6.5 + Math.random() * 1.5 : 2.5 + Math.random() * 9 * Math.max(0.35, 1.2 - S.dread)) + (q.real ? 0 : Math.random() * 2);
+  }
+}
+function sigAnswer() {
+  for (const q of SIG) {
+    if (q.real || q.done) continue;
+    const d = Math.hypot(q.x - sub.x, q.y - sub.y), at = S.t + 1.1 + d / C.callSpeed;
+    if (d < 260 && q.t > at + 1.5) q.t = at;
+  }
+}
+// the moment it knows: a roar from where it is, the water shaking up to a peak and away, the listening ring lit
+// toward it whether or not the craft is still, and from then on a heartbeat under everything
+function huntStart(x, y) {
   S.path.push([sub.x, sub.y]); S.gi = S.path.length - 1;
-  S.got = S.carry = true; S.gy = sub.y; S.bT = S.t + 3.5; S.sigT = 1e9; S.hintT = S.t; S.hold = 0; S.calm = S.t + 8; S.grace = S.t + 4;
-  sfx.thud(0.7); sfx.chime();
+  S.got = true; S.gy = sub.y; S.bT = S.t + 3.5; S.hintT = S.t; S.hold = 0; S.calm = S.t + 8; S.grace = S.t + 4;
+  for (const q of SIG) q.done = true;
   if (EV.rock) rockfall();
   if (EV.sos) EV.sos.done = true;
-  for (const b of beasts) {   // it wakes, and you hear where it is (one asleep in its cave sleeps on)
+  for (const b of beasts) {   // it wakes (one asleep in its cave sleeps on)
     if (b.dorm) continue;
-    const h = b.seg[0];
-    b.dorm = false; b.watch = false; b.mode = 'drift'; b.tx = sub.x; b.ty = sub.y; callAt(h.x, h.y, 0.6);
-    S.mark = { a: Math.atan2(h.y - sub.y, h.x - sub.x), t: S.t + 0.6 };
+    b.watch = false; b.guard = null; b.mode = 'drift'; b.tx = x; b.ty = y;
   }
-  for (let i = beasts.filter(b => !b.dorm).length; i < BT.n; i++) { const b = newBeast(0, 0); if (place(b, 70, 90, true, -1)) { b.mode = 'drift'; b.tx = sub.x; b.ty = sub.y; if (BT.freeze) b.wake = S.t + 2; beasts.push(b); } }
+  for (let i = beasts.filter(b => !b.dorm).length; i < BT.n; i++) { const b = newBeast(0, 0); if (place(b, 70, 90, true, -1)) { b.mode = 'drift'; b.tx = x; b.ty = y; if (BT.freeze) b.wake = S.t + 2; beasts.push(b); } }
+  const live = beasts.filter(b => !b.dorm);
+  let src = live[0];
+  for (const b of live) if (Math.hypot(b.seg[0].x - sub.x, b.seg[0].y - sub.y) < Math.hypot(src.seg[0].x - sub.x, src.seg[0].y - sub.y)) src = b;
+  const h = src ? src.seg[0] : { x: sub.x, y: sub.y + 80 }, d = Math.hypot(h.x - sub.x, h.y - sub.y);
+  S.quake = { t: S.t, x: h.x, y: h.y };
+  sfx.roar(d, Math.max(-1, Math.min(1, (h.x - sub.x) / 40)));
+  markAt(h.x, h.y, S.t + 0.3, 'it');
+  S.hbT = S.t + 4;
+}
+// the box in the wreck below (get, real), the craft below (save): taken by staying close
+function take() {
+  sfx.thud(0.7); sfx.chime();
+  S.carry = true; huntStart(sub.x, sub.y);
 }
 function drop() {
   S.path.push([sub.x, sub.y]);
-  S.carry = false; B = { x: sub.x, y: sub.y, armed: false, i: S.path.length - 1 }; S.dh = -1e9; sfx.thud(0.3);
+  S.carry = false; S.dh = -1e9;
+  if (TOW) { TOW.on = false; TOW.armed = false; sfx.thud(0.3); return; }
+  B = { x: sub.x, y: sub.y, armed: false, i: S.path.length - 1, dev: MIS === 'set', act: false };
+  sfx.thud(0.3);
+  if (B.dev && sub.y >= DEV_Y) { B.act = true; B.pT = S.t + 1.6; huntStart(B.x, B.y); }   // the listener, set: its first ping is what wakes it
 }
 function boxStep() {
   const dt = S.dt;
-  if (!S.got) {
-    const near = Math.hypot(SRCW.x - sub.x, SRCW.y - sub.y) < 7;
+  if (!S.got && MIS !== 'set') {
+    const tg = TOW ? TOW : SRCW, near = Math.hypot(tg.x - sub.x, tg.y - sub.y) < 7;
     S.hold = near ? (S.hold || 0) + dt : Math.max(0, (S.hold || 0) - dt * 2);
-    if (S.hold >= 1.2) take();
-    return;
+    if (S.hold >= 1.2) { if (TOW) { TOW.on = true; TOW.c.id = TOW.c.id || ++ids; } take(); }
   }
+  if (MIS === 'set' && !S.got && S.carry && sub.y >= DEV_Y && !S.devT) { S.devT = S.t; S.hintT = S.t; sfx.blip(); }   // deep enough
   if (S.carry) {
     S.dh = (S.onCraft || keys.has('q')) ? (S.dh || 0) + dt : 0;
     if (S.dh >= 1) drop();
-  } else if (B) {
+  } else if (B && !(B.dev && B.act)) {
     const d = Math.hypot(B.x - sub.x, B.y - sub.y);
     if (d > 4) B.armed = true;
     if (B.armed && d < 2.5) { S.carry = true; B = null; sfx.blip(); }
+  } else if (TOW && !TOW.on && !TOW.lost && S.got) {
+    const d = Math.hypot(TOW.x - sub.x, TOW.y - sub.y);
+    if (d > 7) TOW.armed = true;
+    if (TOW.armed && d < 3.5) { S.carry = true; TOW.on = true; sfx.blip(); }
   }
-  // it keeps sounding, wherever it is; the thing is drawn to it slowly
-  if (S.t >= S.bT) {
+  if (TOW) towStep(dt);
+  if (!S.got) { if (sub.y < 3 && S.moved && S.maxD > 20) finish('out'); return; }
+  // what was taken keeps sounding, wherever it is; the thing is drawn to it slowly. A listener, set, pings: loud
+  if (B && B.act && S.t >= B.pT) {
+    B.pT = S.t + 4.5 + Math.random();
+    sonar(B.x, B.y); hear(B.x, B.y, 220, true);
+  }
+  if (S.t >= S.bT && !(B && B.act)) {
     S.bT = S.t + 9 + Math.random() * 3;
-    const px = S.carry ? sub.x : B.x, py = S.carry ? sub.y : B.y, d = Math.hypot(px - sub.x, py - sub.y);
-    sfx.beacon(d); S.pulse = { x: px, y: py, t: S.t };
-    if (!S.carry) { S.mark = { a: Math.atan2(py - sub.y, px - sub.x), t: S.t }; earAdd(px, py, 1.0, 220, 1); }
-    hear(px, py, 140, false, true);
+    const T = TOW && !TOW.lost ? TOW : null, px = T ? T.x : S.carry ? sub.x : B ? B.x : sub.x, py = T ? T.y : S.carry ? sub.y : B ? B.y : sub.y, d = Math.hypot(px - sub.x, py - sub.y);
+    if (T) sfx.sos(d); else if (S.carry || B) sfx.beacon(d);
+    if (T || S.carry || B) {
+      S.pulse = { x: px, y: py, t: S.t };
+      if (!S.carry || T) { markAt(px, py, S.t, 'sig'); earAdd(px, py, 1.0, 220, 1); }
+      hear(px, py, 140, false, true);
+    }
   }
-  if (sub.y < 3) finish(S.carry ? 'won' : 'out');
+  if (sub.y < 3) finish(MIS === 'set' ? (B && B.act ? 'won' : 'out') : MIS === 'save' ? (TOW && TOW.on ? 'won' : 'out') : S.carry ? 'won' : 'out');
+}
+// the craft in tow: on a line, it follows; against rock it knocks, and the thing hears the knock
+function towStep(dt) {
+  const T = TOW;
+  if (T.lost) return;
+  if (T.on) {
+    const dx = sub.x - T.x, dy = sub.y - T.y, l = Math.hypot(dx, dy) || 1, st = Math.max(0, l - 5.5);
+    T.vx += dx / l * st * 3.2 * dt; T.vy += dy / l * st * 3.2 * dt;
+  } else T.vy += 0.25 * dt;   // let go, it settles
+  const dm = Math.exp(-1.6 * dt); T.vx *= dm; T.vy *= dm;
+  T.x += T.vx * dt; T.y += T.vy * dt;
+  for (let it = 0; it < 3; it++) {   // (the rock only: it is a thing itself)
+    const o = terrain(T.x, T.y);
+    if (o >= 1.2) break;
+    const h = 0.15, gx = (terrain(T.x + h, T.y) - terrain(T.x - h, T.y)) / (2 * h), gy = (terrain(T.x, T.y + h) - terrain(T.x, T.y - h)) / (2 * h), gl = Math.hypot(gx, gy) || 1, nx = gx / gl, ny = gy / gl;
+    T.x += nx * Math.min(1.5, (1.2 - o) / gl); T.y += ny * Math.min(1.5, (1.2 - o) / gl);
+    const vn = T.vx * nx + T.vy * ny;
+    if (vn < 0) {
+      T.vx -= nx * vn * 1.3; T.vy -= ny * vn * 1.3;
+      if (-vn > 1.8 && S.t > (T.bT || 0)) { T.bT = S.t + 0.8; sfx.thud(Math.min(1, -vn / 3.5) * 0.7); hear(T.x, T.y, BT.hearBump * 0.6 + 6); }
+    }
+  }
+  T.c.x = T.x; T.c.y = T.y;
+  for (const b of beasts) if (!b.dorm && Math.hypot(b.seg[0].x - T.x, b.seg[0].y - T.y) < C.catchR + 0.8) {   // taken
+    T.lost = true; T.on = false; S.carry = false; b.feed = S.t + 7; b.mode = 'search'; b.tm = 9; b.tx = T.x; b.ty = T.y;
+    const d = Math.hypot(T.x - sub.x, T.y - sub.y);
+    sfx.roar(d, Math.max(-1, Math.min(1, (T.x - sub.x) / 40)), 0.6); S.shake = Math.max(S.shake, 7); tear(0.9);
+    T.c.gone = S.t; break;
+  }
+}
+// a listener's ping: the same wave as ours, from where it lies
+function sonar(x, y) {
+  const n = C.rays, d = new Float32Array(n);
+  for (let i = 0; i < n; i++) d[i] = cast(x, y, i / n * TAU, C.range);
+  pings.push({ x, y, t0: S.t, d, n, clut: [], hitG: new Set(), id: S.pn, dev: true });
+  sfx.beacon(Math.hypot(x - sub.x, y - sub.y), 1.1);
 }
 // what this dive turned out to be, by name; a name never met before is marked once
-const CN = { canyon: '좁은 협곡', abyss: '열린 심연', maze: '동굴 미로', fast: '빠른 것', keen: '예민한 것', pair: '두 마리', still: '숨죽인 것', cur: '해류', rock: '낙석', sos: '구조 신호' };
+const CN = { fork: '갈래 해구', rooms: '큰 방', slope: '비탈 갱도', abyss: '열린 심연', canyon: '좁은 협곡', maze: '동굴 미로', vent: '열수 지대', silt: '퇴적층',
+  fast: '빠른 것', keen: '귀 밝은 것', pair: '두 마리', still: '숨죽인 것', guard: '지키는 것', mimic: '흉내 내는 것', cur: '해류', rock: '낙석', sos: '구조 신호' };
 let seen = new Set();
 try { seen = new Set(JSON.parse(localStorage.getItem('simhae-seen') || '[]')); } catch (e) {}
 function noteSeen() {
@@ -337,7 +813,7 @@ function noteSeen() {
 }
 function finish(kind) {
   S.stage = 'end'; S.end = kind; S.td = S.t; S.path.push([sub.x, sub.y]); noteSeen();
-  if (kind === 'out' && B) remember({ n: S.dive, y: B.y, k: 'b' });
+  if (kind === 'out' && B && !B.dev) remember({ n: S.dive, y: B.y, k: 'b' });
   S.best = Math.max(S.best, S.maxD); S.bestC = Math.max(S.bestC || 0, ids);
   try { localStorage.setItem('simhae-best', String(Math.floor(S.best))); localStorage.setItem('simhae-best-c', String(S.bestC)); } catch (e) {}
 }
@@ -349,14 +825,10 @@ function phaseStep() {
     S.phase = ph;
     if (ph === 1) { for (const c of giants) c.flee = true; S.oddT = S.t + 6; farCall(125, 1.2); }
   }
-  if (S.phase < 2 && S.t >= S.sigT) {
-    const d = Math.hypot(SRCW.x - sub.x, SRCW.y - sub.y);
-    sfx.signal(d, S.phase === 1); S.mark = { a: Math.atan2(SRCW.y - sub.y, SRCW.x - sub.x), t: S.t }; earAdd(SRCW.x, SRCW.y, 1.4, 650, 1);
-    S.sigT = S.t + (S.phase === 0 ? 6.5 + Math.random() * 1.5 : 2.5 + Math.random() * 9 * Math.max(0.35, 1.2 - S.dread));
-  }
+  if (S.phase < 2) sigStep();
   // deep enough, something keeps pace at the edge of the scope, and does not come
   if (S.phase === 1 && !S.got && S.dread >= 0.5 && !beasts.some(b => !b.dorm)) {
-    for (let i = 0; i < BT.n; i++) { const b = newBeast(0, 0); if (place(b, 60, 80, true)) { b.watch = true; beasts.push(b); } }
+    for (let i = 0; i < BT.n; i++) { const b = newBeast(0, 0); if (place(b, 60, 80, true)) { b.watch = true; b.sT = S.t + 14 + Math.random() * 8; beasts.push(b); } }
   }
   boxStep();
   sosStep();
@@ -365,18 +837,25 @@ function phaseStep() {
   if (S.phase === 1 && S.t >= S.oddT) {
     S.oddT = S.t + (7 + Math.random() * 9) * Math.max(0.45, 1.25 - S.dread);
     const r = Math.random();
-    if (r < 0.45) spawnGhost(); else if (r < 0.75) tear(0.8); else farCall(120 + Math.random() * 25, 0);
+    if (r < 0.25) spawnGhost(); else if (r < 0.6) tear(0.8); else farCall(120 + Math.random() * 25, 0);
   }
-  if (S.phase === 2 && BT.n === 1 && beasts.filter(b => !b.dorm).length === 1 && sub.y < S.gy - 200) {   // a second one, coming up from below
+  if (S.phase === 2 && BT.n === 1 && beasts.filter(b => !b.dorm && !b.lure).length === 1 && sub.y < S.gy - 200) {   // a second one, coming up from below
     const b = newBeast(0, 0); if (place(b, 95, 120, true)) { b.mode = 'drift'; b.tx = sub.x; b.ty = sub.y; beasts.push(b); }
   }
-  // it answers a ping with the same ping, from where it is
+  // it answers a ping with the same ping, from where it is; the one that mimics throws its voice
   for (const m of mimics) if (S.t >= m.t) {
     m.done = true;
-    const h = m.b.seg[0], d = Math.hypot(h.x - sub.x, h.y - sub.y);
-    sfx.mimic(d); S.mark = { a: Math.atan2(h.y - sub.y, h.x - sub.x), t: S.t }; earAdd(h.x, h.y, 1.3, 220, 1);
+    let { x, y } = m.b.seg[0];
+    if (BT.mimic) { const a = Math.atan2(y - sub.y, x - sub.x) + (Math.random() < 0.5 ? -1 : 1) * (0.7 + Math.random() * 0.6), d = Math.hypot(x - sub.x, y - sub.y) * (0.8 + Math.random() * 0.5); x = sub.x + Math.cos(a) * d; y = sub.y + Math.sin(a) * d; }
+    sfx.mimic(Math.hypot(x - sub.x, y - sub.y)); markAt(x, y, S.t, 'it'); earAdd(x, y, 1.3, 220, 1);
   }
   mimics = mimics.filter(m => !m.done);
+  // the one that mimics, keeping its distance: now and then it calls our signal, from where it is
+  if (BT.mimic && !S.got) for (const b of beasts) if (b.watch && S.t >= b.sT) {
+    b.sT = S.t + 13 + Math.random() * 9;
+    const h = b.seg[0], d = Math.hypot(h.x - sub.x, h.y - sub.y);
+    sfx.signal(d, true, true); markAt(h.x, h.y, S.t, 'sig'); earAdd(h.x, h.y, 1.3, 400, 1);
+  }
   // what is left of an earlier dive still pings, with our ping; it carries, and it draws the thing a little
   for (const c of things) if (c.prev != null && S.t >= c.pT) {
     c.pT = S.t + 10 + Math.random() * 5;
@@ -386,31 +865,40 @@ function phaseStep() {
     hear(c.x, c.y, 70, false, true);
   }
 }
-// a call from far off with no one there to make it: heard, and drawn on the ring, from a bearing all the same
-// what this dive is: rolled from the seed, so a seed always gives the same dive; f forces parts of it (for testing)
+// what this dive is: rolled from the seed, so a seed always gives the same dive; f forces parts of it (for testing).
+// The very first dive is the plain one: one trench, bare rock, the box, the plain thing
 function roll(f) {
   f = f || {};
-  const r = rng(seed + 31), ters = ['normal', 'canyon', 'abyss', 'maze'], bts = ['normal', 'fast', 'keen', 'pair', 'still'];
-  TER = f.ter || ters[(r() * ters.length) | 0];
-  BTK = f.bt || bts[(r() * bts.length) | 0]; BT = BTS[BTK];
-  TP.a0 = 125 + r() * 120; TP.a1 = TP.a0 + 80 + r() * 40;
+  const r = rng(seed + 31), first = !(S.dive > 0) && !f.site;
+  const pick = w => { let q = r() * w.reduce((a, b) => a + b[1], 0); for (const [k, v] of w) if ((q -= v) < 0) return k; return w[0][0]; };
+  SITE = f.site || (first ? 'shaft' : pick([['shaft', 24], ['fork', 20], ['rooms', 19], ['slope', 18], ['abyss', 19]]));
+  VAR = f.var || (SITE === 'shaft' && !first ? pick([['plain', 1], ['canyon', 1], ['maze', 1]]) : 'plain');
+  BIO = f.bio || (first ? 'rock' : pick([['rock', 4], ['vent', 3], ['silt', 3]])); BI = BIOS[BIO];
+  MIS = f.mis || (first ? 'get' : pick([['get', 32], ['real', 26], ['save', 21], ['set', 21]]));
+  BTK = f.bt || (first ? 'normal' : pick([['normal', 3], ['fast', 2], ['keen', 2], ['pair', 2], ['still', 2], ['guard', 2], ['mimic', 2]])); BT = BTS[BTK];
+  EV = { cur: null, rock: null, sos: null }; SEC = [];
+  world(r);
   let ev = f.ev;
-  if (!ev) { ev = ['cur', 'rock', 'sos'].filter(() => r() < 0.45); if (!ev.length) ev = [['cur', 'rock', 'sos'][(r() * 3) | 0]]; }
-  EV = { cur: null, rock: null, sos: null };
-  const avoid = y => TER === 'abyss' && y > TP.a0 - 30 && y < TP.a1 + 30;
+  if (!ev) { ev = ['cur', 'rock', 'sos'].filter(() => r() < 0.4); if (!ev.length && r() < 0.6) ev = [['cur', 'rock', 'sos'][(r() * 3) | 0]]; }
+  // nothing happens in the void, at a branching, or in a room
+  const avoid = y => (VO && y > VO.y0 - 30 && y < VO.y1 + 30) || ROOTS.some(q => Math.abs(q - y) < 34) || RMS.some(m => Math.abs(m.y - y) < m.b + 22) || halfW(y) > 18;
   if (ev.includes('cur')) {   // a stretch where the water runs: sideways mostly, sometimes up, sometimes down
-    const y0 = 60 + r() * 250, q = r(), dir = r() < 0.5 ? -1 : 1;
+    const y0 = 60 + r() * Math.max(60, SRC_Y - 150), q = r(), dir = r() < 0.5 ? -1 : 1;
     EV.cur = { y0, y1: y0 + 30 + r() * 15, fx: q < 0.6 ? dir * 2.8 : 0, fy: q < 0.6 ? 0 : q < 0.8 ? -2.4 : 2.4 };
   }
-  if (ev.includes('rock')) {   // when the box is taken, the trench above falls in at one place; a side passage goes round
+  if (ev.includes('rock')) {   // when the box is taken, the way above falls in at one place; a side passage goes round
     let y = 0;
-    for (let k = 0; k < 20; k++) { y = 110 + r() * 210; if (!avoid(y)) break; }
+    for (let k = 0; k < 30; k++) { y = 110 + r() * (SRC_Y - 190); if (!avoid(y) && !avoid(y - 18) && !avoid(y + 18)) break; }
     if (!avoid(y)) {
-      const sd = r() < 0.5 ? -1 : 1, a0 = axis(y - 18), a1 = axis(y), a2 = axis(y + 18), w = halfW(y) + 9;
-      EV.rock = { y, on: false, ax: a1, w, pts: [[a0, y - 18], [a0 + sd * (halfW(y - 18) + 5), y - 11], [a1 + sd * (w + 4.5), y], [a2 + sd * (halfW(y + 18) + 5), y + 11], [a2, y + 18]] };
+      const sd = r() < 0.5 ? -1 : 1, a0 = axis(y - 18), a1 = axis(y), a2 = axis(y + 18), w = Math.max(halfW(y, -1), halfW(y, 1)) + 9;
+      EV.rock = { y, on: false, ax: a1, w, pts: [[a0, y - 18], [a0 + sd * (halfW(y - 18, sd) + 5), y - 11], [a1 + sd * (halfW(y, sd) + 13.5), y], [a2 + sd * (halfW(y + 18, sd) + 5), y + 11], [a2, y + 18]] };
     }
   }
-  if (ev.includes('sos')) EV.sos = { y: 90 + r() * 220, trap: f.trap != null ? f.trap : r() < 0.5, done: false, t: 0, x: 0 };
+  if (ev.includes('sos') && MIS !== 'save') {
+    let y = 90 + r() * (SRC_Y - 180);
+    for (let k = 0; k < 20 && avoid(y); k++) y = 90 + r() * (SRC_Y - 180);
+    if (!avoid(y)) EV.sos = { y, trap: f.trap != null ? f.trap : r() < 0.5, done: false, t: 0, x: 0 };
+  }
 }
 // a rescue call from off to the side: a buoy that stops once it is identified, or the thing, asleep, until you come close
 function setupEvents() {
@@ -419,7 +907,7 @@ function setupEvents() {
   const r = rng(seed + 57);
   let x = axis(E.y) + (r() < 0.5 ? -1 : 1) * halfW(E.y) * 0.6;
   for (let k = 0; k < 60; k++) {
-    const yy = E.y + (r() - 0.5) * 20, xx = axis(yy) + (r() < 0.5 ? -1 : 1) * (halfW(yy) + 8 + r() * 14);
+    const yy = E.y + (r() - 0.5) * 20, sd = r() < 0.5 ? -1 : 1, xx = axis(yy) + sd * (halfW(yy, sd) + 8 + r() * 14);
     if (terrain(xx, yy) > 2.2) { x = xx; E.y = yy; break; }
   }
   E.x = x; E.t = S.t + 2;
@@ -429,9 +917,12 @@ function setupEvents() {
 function wakeTrap(b) {
   if (!b.dorm) return;
   b.dorm = false; b.mode = 'hunt'; b.tx = sub.x; b.ty = sub.y; b.wake = S.t + 3;
-  if (EV.sos) EV.sos.done = true;
+  if (EV.sos && EV.sos.b === b) EV.sos.done = true;
+  for (const q of SIG) if (q.b === b) q.done = true;
   const h = b.seg[0], d = Math.hypot(h.x - sub.x, h.y - sub.y);
-  sfx.mimic(d); S.mark = { a: Math.atan2(h.y - sub.y, h.x - sub.x), t: S.t }; earAdd(h.x, h.y, 1.4, 200, 1);
+  if (b.lure) { sfx.roar(d, Math.max(-1, Math.min(1, (h.x - sub.x) / 40)), 0.7); S.shake = Math.max(S.shake, 6); }
+  else sfx.mimic(d);
+  markAt(h.x, h.y, S.t, 'it'); earAdd(h.x, h.y, 1.4, 200, 1);
 }
 function rockfall() {
   const R = EV.rock;
@@ -441,13 +932,14 @@ function rockfall() {
   earQ.push({ x: R.ax, y: R.y, t: S.t + 0.3, lv: 1.6, r: 400 });
 }
 function sosStep() {
+  for (const q of SIG) if (q.b && q.b.dorm && Math.hypot(q.x - sub.x, q.y - sub.y) < 9 && los(q.x, q.y, sub.x, sub.y)) wakeTrap(q.b);   // too near a false one
   const E = EV.sos;
   if (!E || E.done) return;
   const d = Math.hypot(E.x - sub.x, E.y - sub.y);
   if (E.trap && E.b && E.b.dorm && d < 9 && los(E.x, E.y, sub.x, sub.y)) { wakeTrap(E.b); return; }
   if (S.t < E.t) return;
   E.t = S.t + 7 + Math.random() * 2;
-  if (d < 140) { sfx.sos(d); earAdd(E.x, E.y, 1.1, 170, 1); S.mark = { a: Math.atan2(E.y - sub.y, E.x - sub.x), t: S.t }; S.met.add('sos'); }
+  if (d < 140) { sfx.sos(d); earAdd(E.x, E.y, 1.1, 170, 1); markAt(E.x, E.y, S.t, 'sig'); S.met.add('sos'); }
 }
 function farCall(d, delay) {
   const a = Math.random() * TAU;
@@ -470,7 +962,7 @@ function callAt(x, y, delay) {
 //   pass:   keep still long enough, deep enough, before the box, and something very large goes by
 // Held still within 70 m of a hidden one (the slit, the crack, the room), the listening ring shows a faint something
 // from there, and a thin whistle comes from that side. The ribs and the wall are found by pinging twice beside them.
-const SK = { ribs: '갈비뼈', wall: '곧은 벽', hollow: '빈 공동', under: '바닥 밑', ear: '대답', pass: '지나가는 것' };
+const SK = { ribs: '갈비뼈', wall: '곧은 벽', hollow: '빈 공동', under: '바닥 밑', ear: '대답', pass: '지나가는 것', self: '겹친 나' };
 const PLACES = ['ribs', 'wall', 'hollow', 'under'];
 const NSEC = Object.keys(SK).length;
 let FOUND = new Set(), notes = [];
@@ -493,7 +985,7 @@ function bake(fn, u0, u1, v0, v1, h) {
   };
 }
 // the trench through a ribcage, from depth y0 down. Its line is straight, and the dive line stays near the middle of it
-function ribsAt(y0, sd, r) {
+function ribsAt(y0, sd, r, pre) {
   const n = 6 + ((r() * 3) | 0), sp = 10, H = (n - 1) * sp / 2 + 13, ym = y0 + H;
   // the straight line the dive line strays from least, over its whole length
   const ay = []; for (let y = y0; y <= y0 + 2 * H; y += 2) ay.push([y - ym, axis(y)]);
@@ -521,6 +1013,8 @@ function ribsAt(y0, sd, r) {
       bones.push({ P, kx: e * w, ky: v - 4, u0: Math.min(...us) - 2, u1: Math.max(...us) + 2, v0: Math.min(...vs) - 2, v1: Math.max(...vs) + 2 });
     }
   }
+  const s = { k: 'ribs', x0: Math.min(ax, bx) - A - 10, x1: Math.max(ax, bx) + A + 10, y0: y0 - 6, y1: y0 + 2 * H + 6, pc: 0, sy: y0, ey: y0 + 2 * H };
+  if (pre && !pre(s)) return null;   // where it would go is no good: not worth baking the bones
   const bd = bake((u, v) => {
     let o = 99;
     for (const bn of bones) {
@@ -531,7 +1025,6 @@ function ribsAt(y0, sd, r) {
     }
     return Math.min(o, 6);
   }, -A - 5, A + 5, -H - 2, H + 2, 0.35);
-  const s = { k: 'ribs', x0: Math.min(ax, bx) - A - 10, x1: Math.max(ax, bx) + A + 10, y0: y0 - 6, y1: y0 + 2 * H + 6, pc: 0, sy: y0, ey: y0 + 2 * H };
   s.shape = (x, y, o) => {
     const [u, v] = F.to(x, y), cav = (1 - Math.hypot(u / A, v / H)) * A + 0.5 * N(x * 0.2 + 404.4, y * 0.2 + 8.8);
     // a smooth shell round it, so its outline is its own and not the trench's (open at both ends, where the trench goes on)
@@ -598,7 +1091,7 @@ function wallAt(y0, sd, r) {
 }
 // a slit in the wall at depth y on side sd, and behind it the hollow
 function hollowAt(y, sd, r) {
-  const a = 48 + r() * 14, b = 24 + r() * 8, hw = halfW(y);
+  const a = 48 + r() * 14, b = 24 + r() * 8, hw = halfW(y, sd);
   const mx = axis(y) + sd * Math.max(1, hw - 2), my = y, len = 12 + r() * 6;
   const cx = axis(y) + sd * (hw + len + a * 0.9), cy = y - b * 0.3, ex = cx - sd * a * 0.9, ey = cy + b * 0.3;
   const rock = (x, yy) => terrain(x, yy) < -1;
@@ -671,17 +1164,23 @@ function setupSecrets(sd2, force) {
   // they may not run into each other, nor across the rockfall's way round or the open abyss; the hollow keeps clear of
   // the rescue call too (what calls there may be the thing, asleep, and the hollow is where it cannot be)
   const spans = [], clear = (k, a, b) => spans.every(([c, d]) => b + 25 < c || a > d + 25) && !(EV.rock && a < EV.rock.y + 30 && b > EV.rock.y - 30)
-    && !(k === 'hollow' && EV.sos && a < EV.sos.y + 40 && b > EV.sos.y - 40) && !(TER === 'abyss' && a < TP.a1 + 30 && b > TP.a0 - 30);
+    && !(k === 'hollow' && EV.sos && a < EV.sos.y + 40 && b > EV.sos.y - 40) && !(VO && a < VO.y1 + 30 && b > VO.y0 - 30);
+  // nor across a room, a spire, or any way that is not the way down (an arm, a pocket, a link)
+  const apart = s => !RMS.some(m => s.x0 < m.x + m.a + 6 && s.x1 > m.x - m.a - 6 && s.y0 < m.y + m.b + 6 && s.y1 > m.y - m.b - 6)
+    && !SPI.some(p => s.x0 < Math.max(p.x0, p.x1) + p.r0 + 4 && s.x1 > Math.min(p.x0, p.x1) - p.r0 - 4 && s.y0 < Math.max(p.y0, p.y1) + 4 && s.y1 > Math.min(p.y0, p.y1) - 4)
+    && TB.every(t => t.kind === 'main' || t.segs.every(g => s.x0 > g.x1 + g.rm + 8 || s.x1 < g.x0 - g.rm - 8 || s.y0 > g.y1 + g.rm + 8 || s.y1 < g.y0 - g.rm - 8));
   const spare = PLACES.filter(k => !pick.includes(k) && k !== 'under');   // stand-ins, should one not fit this trench; the floor last
   if (!pick.includes('under')) spare.push('under');
   for (let k of pick) {
     for (let tries = 0; tries < 4 && k; tries++) {
       let s = null;
-      if (k === 'under') s = SEC.some(q => q.k === 'under') ? null : underAt(sd2);
+      if (k === 'under') { s = SEC.some(q => q.k === 'under') ? null : underAt(sd2); if (s && !apart(s)) s = null; }
       else for (let t = 0; t < 60 && !s; t++) {
         const y = 60 + r() * (k === 'wall' ? 165 : k === 'ribs' ? 205 : 280), sd = r() < 0.5 ? -1 : 1;   // (where its far end still clears the cave)
-        s = k === 'ribs' ? ribsAt(y, sd, r) : k === 'wall' ? wallAt(y, sd, r) : hollowAt(y, sd, r);
-        if (s && (s.ey > SRC_Y - 48 || !clear(k, s.sy, s.ey))) s = null;
+        if (!clear(k, y - 4, y + 4) || RMS.some(m => Math.abs(m.y - y) < m.b + 6)) continue;   // plainly no room here: not worth shaping
+        const fits = q => !(q.ey > SRC_Y - 48 || !clear(k, q.sy, q.ey) || !apart(q));
+        s = k === 'ribs' ? ribsAt(y, sd, r, fits) : k === 'wall' ? wallAt(y, sd, r) : hollowAt(y, sd, r);
+        if (s && !fits(s)) s = null;
       }
       if (s) {
         SEC.push(s); spans.push([s.sy, s.ey]);
@@ -741,11 +1240,11 @@ function lure(x, y) {
 function knock(s, d) {
   const a = Math.atan2(s.ky - sub.y, s.kx - sub.x), x = sub.x + Math.cos(a) * d, y = sub.y + Math.sin(a) * d;
   for (let i = 0; i < s.kn; i++) { sfx.knock(d, 0.4 + i * 0.55); earQ.push({ x, y, t: S.t + 0.4 + i * 0.55, lv: 1.2, r: 260 }); }
-  S.mark = { a, t: S.t + 0.4 };
+  mark(a, S.t + 0.4, 'sig');
 }
 // something very large, from below, up past the craft at a distance; it makes the noise, and does nothing
 function passBy(s) {
-  const side = sub.x > axis(sub.y) ? -1 : 1, y = sub.y + 45, x = axis(y) + side * Math.max(6, halfW(y) * 0.6), seg = [];
+  const side = sub.x > axis(sub.y) ? -1 : 1, y = sub.y + 45, x = axis(y) + side * Math.min(18, Math.max(6, halfW(y, side) * 0.6)), seg = [];
   for (let i = 0; i < 28; i++) seg.push({ x, y: y + i * 2.8 });
   s.c = { kind: 'pass', seg, side, vy: -1.5, need: 2, got: 0, id: 0, seen: -99, lab: -99, flee: false, ph: 0, r: 8, gap: 2.8, sec: s };
   giants.push(s.c);
@@ -779,15 +1278,17 @@ function listenStep(dt) {
   for (const b of beasts) {
     if (b.dorm) continue;
     const h = b.seg[0], hush = BT.freeze && S.t >= (b.wake || 0);
-    loud(h.x, h.y, hush ? 0.06 : (b.watch ? 0.25 : 0.35) + Math.hypot(b.vx, b.vy) * 0.12, 170);
+    loud(h.x, h.y, hush ? 0.06 : (b.watch ? 0.25 : b.guard ? 0.45 : 0.35) + Math.hypot(b.vx, b.vy) * 0.12, 170);
   }
-  for (const c of giants) loud(c.seg[0].x, c.seg[0].y, 0.5, 150);
+  for (const c of giants) if (c.kind !== 'bell') loud(c.seg[0].x, c.seg[0].y, 0.5, 150);
+  S.hiss = false;
   for (const c of things) {
-    if (c.kind === 'vent') {
-      const x = c.x + 3.2 * c.sn, y = c.y - 3.2 * c.cs, v = 0.4 * (1 - Math.hypot(x - sub.x, y - sub.y) / 55);
+    if (c.kind === 'vent' || c.kind === 'chimney') {   // boiling water: it hisses, and close by it covers the engine
+      const tl = c.kind === 'vent' ? 3.2 : 7.8, x = c.x + tl * c.sn, y = c.y - tl * c.cs, dd = Math.hypot(x - sub.x, y - sub.y), v = 0.4 * (1 - dd / 55);
       earAdd(x, y, 0.4, 55, ka);
       if (v > vg) { vg = v; vp = Math.max(-1, Math.min(1, (x - sub.x) / 20)); }
-    } else if (c.kind === 'ghost' && c.solid) earAdd(c.x, c.y, 0.35, 60, ka);
+      if (dd < 11) S.hiss = true;
+    } else if (c.kind === 'ghost' && !c.gone) earAdd(c.x, c.y, 0.3, 60, ka);
   }
   let sg = 0, sgp = 0;
   for (const s of SEC) {
@@ -809,7 +1310,7 @@ function listenStep(dt) {
 const S = { touch: matchMedia('(pointer: coarse)').matches, stage: 'standby', t: 0, dt: 0.016, tp: 0, td: 0, cd: 0, bcd: 0, shake: 0, intf: 0, maxD: 0, best: 0, moved: false, pinged: false, auto: 0, k: 1, ppm: 10, sx: 0, sy: 0 };
 const sub = { x: 0, y: 3, vx: 0, vy: 0 };
 const cam = { x: 0, y: 0 };
-let pings = [], becho = [], touches = [], beasts = [], pend = [], mimics = [], pulses = [];
+let pings = [], becho = [], touches = [], beasts = [], pend = [], mimics = [], pulses = [], clouds = [];
 try { S.best = +localStorage.getItem('simhae-best') || 0; S.bestC = +localStorage.getItem('simhae-best-c') || 0; S.dive = +localStorage.getItem('simhae-dive') || 0; } catch (e) { S.dive = 0; }
 
 function reset(sd, at, force) {
@@ -818,37 +1319,45 @@ function reset(sd, at, force) {
   sub.y = at && at.y > 3 ? at.y : 3; sub.x = at && at.y > 3 ? at.x : axis(sub.y); sub.vx = sub.vy = 0;
   cam.x = sub.x; cam.y = sub.y;
   pings = []; becho = []; touches = []; beasts = []; pend = []; mimics = [];
-  things = []; nearC = []; giants = []; nextC = 30; giantAt = 40 + Math.random() * 20; ids = 0; crng = rng(seed + 7); log = []; B = null;
-  const sd2 = crng() < 0.5 ? -1 : 1;
-  const wx = axis(SRC_Y) + sd2 * 4.5, slope = (floorY(wx + 2.5) - floorY(wx - 2.5)) / 5;
-  SRCW = mkThing('wreck', wx, floorY(wx) - 1.9, Math.atan(slope) + sd2 * 0.1); SRCW.src = true; things.push(SRCW);
+  things = []; nearC = []; giants = []; nextC = 30; giantAt = 40 + Math.random() * 20; ids = 0; crng = rng(seed + 7); log = []; B = null; clouds = [];
+  S.met = new Set(); S.newC = null; S.flow = 0;
+  S.path = [[sub.x, sub.y]]; S.gi = -1;
+  S.lis = 0; S.still = 0; S.hum = null; S.hiss = false; ear.fill(0); for (const r of hist) r.fill(0); earQ = []; pulses = [];
+  S.dread = 0; S.phase = 0; S.marks = []; S.glitch = 0; S.oddT = 0; S.pn = 0; S.quake = null; S.hbT = 0;
+  S.got = S.carry = false; S.gy = 0; S.calm = 0; S.grace = 0; S.hold = 0; S.dh = 0; S.bT = 0; S.pulse = null; S.hintT = -99; S.end = null; S.onCraft = false; S.devT = 0; S.off = 0;
+  S.cd = 0; S.queued = false; S.maxD = sub.y; S.intf = 0;
+  const sd2 = crng() < 0.5 ? -1 : 1, rc = CAV.find(c => c.real);
+  const wx = rc.x + sd2 * 4.5, slope = (rc.fl(wx + 2.5) - rc.fl(wx - 2.5)) / 5;
+  SRCW = mkThing('wreck', wx, rc.fl(wx) - 1.9, Math.atan(slope) + sd2 * 0.1); SRCW.src = true; things.push(SRCW);
   setupSecrets(sd2, force && force.sec);
   for (const p of past) placeThing(p.k === 'b' ? 'cache' : 'wreck', Math.max(18, Math.min(SRC_Y - 30, p.y)), 6, p);
   setupEvents();
-  S.met = new Set(); S.newC = null; S.flow = 0;
-  S.path = [[sub.x, sub.y]]; S.gi = -1;
-  S.lis = 0; S.still = 0; S.hum = null; ear.fill(0); for (const r of hist) r.fill(0); earQ = []; pulses = [];
-  S.dread = 0; S.phase = 0; S.sigT = S.t + 3; S.mark = null; S.glitch = 0; S.oddT = 0; S.pn = 0;
-  S.got = S.carry = false; S.gy = 0; S.calm = 0; S.grace = 0; S.hold = 0; S.dh = 0; S.bT = 0; S.pulse = null; S.hintT = -99; S.end = null; S.onCraft = false;
-  S.cd = 0; S.queued = false; S.maxD = sub.y; S.intf = 0;
+  sideThings();
+  setupMission();
+  setupGuard();
   if (at && at.b) for (const [x, y] of at.b) beasts.push(newBeast(x, y));
 }
 
 /* ---------- the thing below ---------- */
-// its temper this dive. fast: hears only pings, and comes quick. keen: slow, but hears the engine and every knock far off.
-// pair: two smaller ones. still: does not move at all, except for a few seconds after a sound, and then fast
+// its temper this dive. fast: hears only pings, and comes quick. keen: deaf to a ping, but hears the engine and every
+// knock far off. pair: two smaller ones. still: does not move at all, except for a few seconds after a sound, and then
+// fast. guard: big, and keeps to one place until the task is done; it hears only what is made near that place, and
+// follows no farther. mimic: answers a ping from where it is not, and before that, sings the signal now and then
 const BTS = {
   normal: { hunt: C.hunt, chase: C.chase, drift: C.drift, sense: C.sense, senseStill: C.senseStill, hearPing: C.hearPing, hearBump: C.hearBump, hearEngine: C.hearEngine, loudV: C.loudV, n: 1, segN: C.segN, scale: 1 },
   fast: { hunt: 6.2, chase: 4.4, drift: 2.8, sense: 5, senseStill: 3.2, hearPing: 170, hearBump: 0, hearEngine: 0, loudV: 99, n: 1, segN: 11, scale: 1.1, thick: 0.55 },
-  keen: { hunt: 3.8, chase: 3.3, drift: 1.7, sense: 7, senseStill: 4.2, hearPing: 210, hearBump: 50, hearEngine: 28, loudV: 1.5, n: 1, segN: 13, scale: 1.2 },
+  keen: { hunt: 4.2, chase: 3.5, drift: 1.8, sense: 7, senseStill: 4.2, hearPing: 170, pingDeaf: true, hearBump: 60, hearEngine: 40, loudV: 1.2, n: 1, segN: 13, scale: 1.2 },
   pair: { hunt: 4.5, chase: 3.6, drift: 2.0, sense: 5.5, senseStill: 3.2, hearPing: 140, hearBump: 26, hearEngine: 11, loudV: 2.6, n: 2, segN: 8, scale: 0.75 },
   still: { hunt: 6.8, chase: 4.8, drift: 3.0, sense: 6, senseStill: 0, hearPing: 160, hearBump: 34, hearEngine: 0, loudV: 99, n: 1, segN: 9, scale: 1, thick: 1.3, freeze: true },
+  guard: { hunt: 4.6, chase: 4.1, drift: 2.0, sense: 5.5, senseStill: 3, hearPing: 150, hearBump: 34, hearEngine: 13, loudV: 2.0, n: 1, segN: 12, scale: 1.45, thick: 1.15, guard: true },
+  mimic: { hunt: 5.0, chase: 3.9, drift: 2.2, sense: 6, senseStill: 3.6, hearPing: 150, hearBump: 30, hearEngine: 13, loudV: 2.4, n: 1, segN: 11, scale: 1, mimic: true },
 };
 let BTK = 'normal', BT = BTS.normal;
 const segR = j => (1.5 * (1 - j / BT.segN) + 0.35) * BT.scale * (BT.thick || 1);
 // what sets one temper apart on the scope: the points its head and length throw back besides the body.
 // normal: the plain tapering length. fast: thin, a blade of a head. keen: long feelers out ahead.
-// pair: legs down both sides, working. still: short and broad, a wide open jaw, and a lure hung out in front
+// pair: legs down both sides, working. still: short and broad, a wide open jaw, and a lure hung out in front.
+// guard: plates standing off its back and flanks. mimic: a head the shape of our own craft
 function parts(b) {
   const out = [], sc = BT.scale, sg = b.seg;
   const dir = j => {   // which way segment j faces: toward the one ahead of it (the head: away from the second)
@@ -887,6 +1396,15 @@ function parts(b) {
     for (const sd of [-1, 1]) for (let i = 0; i <= 9; i++) { const t = i / 9; put(h, d0, -0.8 + 4.4 * t, sd * (3.2 * (1 - t) + gap * t + 1.0 * Math.sin(Math.PI * t))); }
     const sw = Math.sin(S.t * 0.8) * 0.5;
     for (let i = 1; i <= 5; i++) { const t = i / 5; put(h, d0, 0.4 + 5.4 * t, sw * t * t - 1.4 * Math.sin(Math.PI * t * 0.8)); }   // the stalk, and the lure at its end
+  } else if (BTK === 'guard') {
+    for (let j = 1; j < sg.length - 1; j += 2) {
+      const dj = dir(j), r = segR(j) / sc;
+      for (const sd of [-1, 1]) { put(sg[j], dj, 0.5, sd * (r + 1.5)); put(sg[j], dj, -0.4, sd * (r + 0.9)); put(sg[j], dj, 1.1, sd * (r + 0.7)); }
+    }
+    for (let i = 0; i <= 6; i++) { const a = -1.1 + i / 6 * 2.2; put(h, d0, 1.2 + Math.cos(a) * 1.6, Math.sin(a) * 2.6); }   // a broad, blunt head
+  } else if (BTK === 'mimic') {
+    const P = [[2.4, 0], [0, 1.5], [-2.4, 0], [0, -1.5], [2.4, 0]];
+    for (let e = 0; e < 4; e++) for (let i = 0; i < 3; i++) { const t = i / 3; put(h, d0, 0.9 + lerp(P[e][0], P[e + 1][0], t), lerp(P[e][1], P[e + 1][1], t)); }
   }
   return out;
 }
@@ -912,6 +1430,8 @@ function hear(x, y, rad, loud, soft) {
     let d = Math.hypot(h.x - x, h.y - y);
     if (b.dorm) { if (loud && d < 14) wakeTrap(b); continue; }
     if (d > rad) continue;
+    if (b.guard && Math.hypot(x - b.guard.x, y - b.guard.y) > b.guard.R + 10) continue;   // what it keeps, it hears; past that, nothing
+    if (b.guard && d > 18) { loud = false; soft = true; }   // not close: it comes to see, slowly, and answers
     b.homing = false;
     if (BT.freeze) b.wake = Math.max(b.wake || 0, S.t + (loud ? 3 : soft ? 2 : 1.5));
     if (b.watch) { if (loud && Math.random() < 0.4) mimics.push({ t: S.t + d / C.callSpeed + 0.6, b }); continue; }
@@ -921,7 +1441,7 @@ function hear(x, y, rad, loud, soft) {
       callAt(h.x, h.y, d / C.callSpeed + 0.4);
       continue;
     }
-    if (loud && d > 85 && !b.trap) { const r = Math.max(C.jumpMin, d * 0.7); if (place(b, r, r + 10, true)) d = Math.hypot(h.x - x, h.y - y); }
+    if (loud && d > 85 && !b.trap && !b.guard) { const r = Math.max(C.jumpMin, d * 0.7); if (place(b, r, r + 10, true)) d = Math.hypot(h.x - x, h.y - y); }
     const e = d * 0.06;
     b.tx = x + (Math.random() * 2 - 1) * e; b.ty = y + (Math.random() * 2 - 1) * e;
     if (b.mode !== 'chase') b.mode = 'hunt';
@@ -933,17 +1453,24 @@ function stepBeast(b, dt) {
   const T = BT, h = b.seg[0], dS = Math.hypot(sub.x - h.x, sub.y - h.y), dk = Math.min(1, sub.y / 600), spS = Math.hypot(sub.vx, sub.vy);
   if (T.freeze && spS > 0.8 && dS < T.sense && los(h.x, h.y, sub.x, sub.y)) b.wake = Math.max(b.wake || 0, S.t + 1.2);   // it feels a moving craft close by
   const awake = !T.freeze || S.t < (b.wake || 0);
-  if (awake && dS < (S.lis > 0.6 ? T.senseStill : T.sense) && los(h.x, h.y, sub.x, sub.y)) { b.mode = 'chase'; b.tm = 2.5; b.homing = false; }
-  // the engine at speed carries a little way: a thing casting about shifts its search toward it
-  if (!b.watch && !S.inEcho && (b.mode === 'roam' || b.mode === 'search') && spS > T.loudV && dS < T.hearEngine && S.t > (b.eT || 0)) {
+  const G = b.guard, dL = G ? Math.hypot(sub.x - G.x, sub.y - G.y) : 0;
+  if (awake && dS < (S.lis > 0.6 ? T.senseStill : T.sense) && los(h.x, h.y, sub.x, sub.y) && !(G && dL > G.R + 6)) { b.mode = 'chase'; b.tm = 2.5; b.homing = false; }
+  // the engine at speed carries a little way: a thing casting about shifts its search toward it (not through a hiss)
+  if (!b.watch && !S.inEcho && !S.hiss && (b.mode === 'roam' || b.mode === 'search') && spS > T.loudV && dS < T.hearEngine && S.t > (b.eT || 0) && !(G && dL > G.R)) {
     b.eT = S.t + 1.2; b.mode = 'search'; b.tx = sub.x; b.ty = sub.y; b.tm = Math.max(b.tm, 4);
   }
+  // a guard that has followed to the edge of its ground turns back to the middle of it
+  if (G && dL > G.R + 16 && b.mode !== 'roam' && !(b.mode === 'drift' && Math.hypot(b.tx - G.x, b.ty - G.y) < 3)) { b.mode = 'drift'; b.tx = G.x; b.ty = G.y; }
   let sp = C.roam, tx = b.tx, ty = b.ty;
   if (b.watch && b.mode === 'chase') b.watch = false;
-  if (b.watch) {   // circles the craft 38..55 m off, slowly
-    const a = Math.atan2(h.y - sub.y, h.x - sub.x) + 0.12;
-    tx = sub.x + Math.cos(a) * 46; ty = sub.y + Math.sin(a) * 46;
-    sp = dS > 58 ? 5 : dS < 36 ? 3.5 : 1.8;
+  if (b.watch) {   // circles the craft about 42 m off, slowly, keeping to open water where there is any: at the edge of a ping
+    const a0 = Math.atan2(h.y - sub.y, h.x - sub.x);
+    if (S.t >= (b.wT || 0)) {
+      b.wT = S.t + 1.5; b.wd = 0.12;
+      for (const da of [0.12, 0.3, -0.2, 0.5, -0.45, 0.8, -0.8]) if (open(sub.x + Math.cos(a0 + da) * 42, sub.y + Math.sin(a0 + da) * 42) > 3) { b.wd = da; break; }
+    }
+    tx = sub.x + Math.cos(a0 + b.wd) * 42; ty = sub.y + Math.sin(a0 + b.wd) * 42;
+    sp = dS > 58 ? 5 : dS < 36 ? 3.5 : 2.2;
   } else if (b.mode === 'chase') {
     tx = sub.x; ty = sub.y; sp = T.chase + dk * 0.3;
     if (dS > T.sense * 1.4) { b.tm -= dt; if (b.tm <= 0) { b.mode = 'search'; b.tx = sub.x; b.ty = sub.y; b.tm = C.searchT; } }
@@ -960,10 +1487,11 @@ function stepBeast(b, dt) {
     tx = h.x + Math.cos(b.wa) * 5; ty = h.y + Math.sin(b.wa) * 5;
     b.drift -= dt;
     if (b.trap) { b.mode = 'drift'; b.tx = b.hx; b.ty = b.hy; b.homing = true; }   // the one from the cave, having lost you, goes back to it
+    else if (G) { if (b.drift <= 0) { b.drift = 6 + Math.random() * 6; b.tx = G.x + (Math.random() * 2 - 1) * 9; b.ty = G.y + (Math.random() * 2 - 1) * 9; b.mode = 'drift'; } }
     else if (b.drift <= 0) { b.drift = 12 + Math.random() * 8; b.tx = sub.x + (Math.random() * 2 - 1) * 28; b.ty = sub.y + (Math.random() * 2 - 1) * 28; b.mode = 'drift'; }
   }
   if (open(h.x, h.y) < 0) sp *= C.rockK;
-  if (!awake) sp = 0;
+  if (!awake || S.t < (b.feed || 0)) sp = 0;
   if (S.t < (S.grace || 0) || (!S.got && S.hold > 0)) sp = Math.min(sp, C.roam);   // while the box comes loose, and a moment after, it only stirs
   const dx = tx - h.x, dy = ty - h.y, dl = Math.hypot(dx, dy) || 1, k = 1 - Math.exp(-2.2 * dt);
   b.vx += (dx / dl * sp - b.vx) * k; b.vy += (dy / dl * sp - b.vy) * k;
@@ -976,8 +1504,18 @@ function stepBeast(b, dt) {
     const gp = C.segGap * T.scale;
     if (el > gp) { s.x = a.x + ex / el * gp; s.y = a.y + ey / el * gp; }
   }
-  if (dS > C.leash && !b.watch && !b.trap && (b.mode === 'roam' || b.mode === 'search')) place(b, 80, 105);
+  if (dS > C.leash && !b.watch && !b.trap && !G && (b.mode === 'roam' || b.mode === 'search')) place(b, 80, 105);
   if (dS < C.catchR && S.stage === 'play') die();
+}
+
+function setupGuard() {
+  if (!BT.guard) return;
+  const r = rng(seed + 77);
+  for (let k = 0; k < 60; k++) {
+    const y = 130 + r() * Math.max(40, SRC_Y - 230), sd = r() < 0.5 ? -1 : 1, x = axis(y) + sd * Math.max(7, Math.min(halfW(y, sd) * 0.7, 8 + r() * 12));
+    if (k < 50 && (terrain(x, y) < 3 || halfW(y, sd) < 11 || ROOTS.some(q => Math.abs(q - y) < 30))) continue;
+    const b = newBeast(x, y); b.guard = { x, y, R: 30 }; b.mode = 'roam'; beasts.push(b); return;
+  }
 }
 
 /* ---------- the craft ---------- */
@@ -1047,19 +1585,51 @@ function bump(v, nx, ny) {
   S.bcd = 0.5;
   const k = Math.min(1, v / 3.5), a0 = Math.atan2(-ny, -nx);
   hear(sub.x, sub.y, BT.hearBump * (0.4 + 0.6 * k));
-  sfx.thud(k);
+  sfx.thud(k * (BIO === 'silt' ? 0.6 : 1));
+  if (BIO === 'silt' && k > 0.25) silt(sub.x - nx * 1.5, sub.y - ny * 1.5, 3 + 4 * k);
   S.shake = Math.max(S.shake, 3 + 7 * k);
   for (let i = -6; i <= 6; i++) {
     const a = a0 + i * 0.13, d = cast(sub.x, sub.y, a, 3.5);
     if (d > 0) touches.push({ x: sub.x + Math.cos(a) * d, y: sub.y + Math.sin(a) * d, t: S.t });
   }
 }
+// silt stirred up: a cloud that grows a little and settles. A ping does not go through it, and nothing sees across it
+function silt(x, y, r) {
+  const c = clouds.find(q => Math.hypot(q.x - x, q.y - y) < q.r);
+  if (c) { c.r = Math.min(9, Math.max(c.r, r + 1)); c.t = S.t; return; }
+  clouds.push({ x, y, r, t: S.t });
+  if (clouds.length > 6) clouds.shift();
+}
+const cloudR = c => c.r * (1 + 0.3 * Math.min(1, (S.t - c.t) / 2)) * (1 - sstep(7, 10, S.t - c.t));
+function fogged(ax, ay, bx, by) {
+  for (const c of clouds) { const r = cloudR(c); if (r > 0.5 && dSeg(c.x, c.y, ax, ay, bx, by) < r) return true; }
+  return false;
+}
+function beginDive() {
+  S.stage = 'play'; S.auto = S.t + (S.fromT ? 0.9 : 0.45); S.dive++; S.tp = S.t;
+  if (MIS === 'set') S.hintT = S.t + 4;
+  try { localStorage.setItem('simhae-dive', String(S.dive)); } catch (e) {}
+}
 function ping(free) {
-  if (S.stage !== 'play') return;
+  if (S.stage !== 'play' && S.stage !== 'title') return;
   if (S.cd > 0 && !free) { if (S.cd < 0.7) S.queued = true; else sfx.tick(); return; }
   S.queued = false; S.still = 0;
   const n = C.rays, d = new Float32Array(n), hits = [];
-  for (let i = 0; i < n; i++) { d[i] = cast(sub.x, sub.y, i / n * TAU, C.range); if (d[i] > 0) hits.push(d[i]); }
+  for (let i = 0; i < n; i++) d[i] = cast(sub.x, sub.y, i / n * TAU, C.range);
+  for (const c of clouds) {   // a cloud: the ray ends at its near edge in a scatter of grains, and shows nothing past it
+    const r = cloudR(c), dx = c.x - sub.x, dy = c.y - sub.y, dc = Math.hypot(dx, dy);
+    if (r < 0.5) continue;
+    const a0 = Math.atan2(dy, dx), w = dc > r ? Math.asin(r / dc) : Math.PI;
+    for (let i = 0; i < n; i++) {
+      const a = i / n * TAU, da = Math.atan2(Math.sin(a - a0), Math.cos(a - a0));
+      if (Math.abs(da) > w) continue;
+      const along = dc * Math.cos(da), off = dc * Math.sin(da), te = dc > r ? along - Math.sqrt(Math.max(0, r * r - off * off)) : 0;
+      if (d[i] >= 0 && d[i] < te) continue;
+      d[i] = -1;
+      if (Math.random() < 0.25 && te < C.range) { const rr = te + Math.random() * 1.5; becho.push({ x: sub.x + Math.cos(a) * rr, y: sub.y + Math.sin(a) * rr, t: S.t + rr / C.ps, k: 'u' }); }
+    }
+  }
+  for (let i = 0; i < n; i++) if (d[i] > 0) hits.push(d[i]);
   const clut = [];
   for (let c = 0; c < 30; c++) {
     const i = (Math.random() * n) | 0, r = 3 + Math.random() * (C.range - 3);
@@ -1090,13 +1660,9 @@ function ping(free) {
     }
     if (m >= 2) pend.push({ c, t: S.t + dm / C.ps });
   }
-  for (const c of things) {
-    const dc = Math.hypot(c.x - sub.x, c.y - sub.y);
-    if (c.kind === 'ghost' && !c.solid && !c.asked && dc < C.range) { c.asked = true; pend.push({ c, t: S.t + dc / C.ps }); }
-  }
-  if (S.phase === 1 && !free && Math.random() < 0.35) ghostBlob();
+  if (S.phase === 1 && !free && Math.random() < 0.2) ghostBlob();
   if (!free) S.cd = C.cd;
-  if (!free) { S.pinged = true; hear(sub.x, sub.y, BT.hearPing, true); }
+  if (!free) { S.pinged = true; hear(sub.x, sub.y, BT.pingDeaf ? 0 : BT.hearPing, true); sigAnswer(); }
   sfx.ping();
   if (hits.length) {
     hits.sort((a, b) => a - b);
@@ -1115,12 +1681,16 @@ function die() {
 }
 
 /* ---------- step ---------- */
+const camTitle = () => SH / S.ppm * 0.17;
 function update(dt) {
   S.t += dt; S.dt = dt;
+  // the glass goes dark (a line, a point), a new dive is made in the dark, and the glass comes on into it
+  if (S.off && S.t - S.off > 0.5) { S.off = 0; reset(); S.stage = 'power'; S.tp = S.t + 0.25; S.next = 'play'; }
   if (S.stage === 'power' && S.t - S.tp > 0.75) {
-    S.stage = 'play'; S.auto = S.t + 0.45; S.dive++;
-    try { localStorage.setItem('simhae-dive', String(S.dive)); } catch (e) {}
+    if (S.next === 'phones') { S.stage = 'phones'; S.tp = S.t; }
+    else { S.fromT = false; beginDive(); }
   }
+  if (S.stage === 'title' && S.t >= S.tpg) { S.tpg = S.t + 3.6; ping(true); }
   if (S.stage === 'play') {
     if (S.auto && S.t >= S.auto) { S.auto = 0; ping(true); }
     S.cd = Math.max(0, S.cd - dt); S.bcd -= dt;
@@ -1137,9 +1707,22 @@ function update(dt) {
     for (const c of giants) stepGiant(c, dt);
     giants = giants.filter(c => Math.abs(c.seg[0].x - sub.x) < 100 && c.seg[0].y > sub.y - 140);
     for (const b of beasts) stepBeast(b, dt);
+    stepGhosts(dt);
+    clouds = clouds.filter(c => S.t - c.t < 10);
     S.maxD = Math.max(S.maxD, sub.y);
-    if (TER !== 'normal' && sub.y > (TER === 'abyss' ? TP.a0 + 15 : 75)) S.met.add(TER);
-    if (BTK !== 'normal' && beasts.some(b => !b.dorm)) S.met.add(BTK);
+    if (sub.y > (VO ? VO.y0 + 12 : 60)) { if (SITE !== 'shaft') S.met.add(SITE); if (VAR !== 'plain') S.met.add(VAR); if (BIO !== 'rock') S.met.add(BIO); }
+    if (BTK !== 'normal' && beasts.some(b => !b.dorm && Math.hypot(b.seg[0].x - sub.x, b.seg[0].y - sub.y) < 60)) S.met.add(BTK);
+    // being hunted: a heartbeat under everything, quicker as it comes near
+    if (S.got && S.t >= S.hbT) { S.hbT = S.t + 1.3 - 0.6 * S.intf; sfx.beat(0.5 + 0.5 * S.intf); }
+  }
+  // the roar: the water shakes up to a peak and away, the picture tears once, the ring lights toward it
+  S.qa = 0;
+  if (S.quake) {
+    const Q = S.quake, a = S.t - Q.t, amp = a < 1.3 ? sstep(0, 1.3, a) : 1 - sstep(1.3, 5, a);
+    S.qa = amp; S.shake = Math.max(S.shake, 11 * amp);
+    if (!Q.torn && a > 1.1) { Q.torn = true; tear(1); }
+    if (a < 3.5) earAdd(Q.x, Q.y, 2.4 * amp, 800, 5 * dt);
+    if (a > 6) S.quake = null;
   }
   // the wavefront meets the thing: its echo comes back as a blot, not a wall
   for (const p of pings) {
@@ -1165,8 +1748,21 @@ function update(dt) {
       becho.push({ x, y, t: S.t, k: 'b', pid: p.id, ap: true }); hit = true;
     }
     if (hit && !p.heardBeast) { p.heardBeast = true; sfx.becho(0); }
+    for (const c of things) if (c.kind === 'ghost' && !c.gone) {   // our own shape, small; a ping puts it out
+      let any = false;
+      for (const [u, v] of [[1.8, 0], [0.9, 0.6], [0, 1.2], [-0.9, 0.6], [-1.8, 0], [-0.9, -0.6], [0, -1.2], [0.9, -0.6]]) {
+        if (reach(c.x + u, c.y + v, 0.2) === null) continue;
+        becho.push({ x: c.x + u, y: c.y + v, t: S.t, k: 'c' }); any = true;
+      }
+      if (any) { c.seen = S.t; if (!c.self) c.gone = S.t + 0.7; }
+    }
     for (const c of giants) {
       let any = false;
+      if (c.kind === 'bell') {
+        for (const [x, y] of bellPts(c)) { if (reach(x, y, 0.3) === null) continue; becho.push({ x, y, t: S.t, k: 'g', pid: p.id }); any = true; }
+        if (any && !p.hitG.has(c)) { p.hitG.add(c); hitThing(c); sfx.gecho(); }
+        continue;
+      }
       c.seg.forEach((s, j) => {
         const r = c.kind === 'pass' ? pR(j) : gR(j), a = reach(s.x, s.y, r);
         if (a === null) return;
@@ -1176,24 +1772,24 @@ function update(dt) {
       });
       if (any && !p.hitG.has(c)) { p.hitG.add(c); hitThing(c); sfx.gecho(); }
     }
-    for (const c of nearC) if (c.kind === 'vent') {
-      const tx = c.x + 3.2 * c.sn, ty = c.y - 3.2 * c.cs;
+    for (const c of nearC) if (c.kind === 'vent' || c.kind === 'chimney') {
+      const tl = c.kind === 'vent' ? 3.2 : 7.8, tx = c.x + tl * c.sn, ty = c.y - tl * c.cs;
       if (reach(tx, ty, 0.5) === null) continue;
       for (let q = 0; q < 7; q++) { const h = Math.random() * 6; becho.push({ x: tx + (Math.random() - 0.5) * (0.6 + h * 0.35), y: ty - h, t: S.t, vx: (Math.random() - 0.5) * 0.3, vy: -0.5 - Math.random() * 0.6, k: 'u' }); }
     }
   }
   const lead = Math.min(SW, SH) / S.ppm * 0.1;
   const kc = 1 - Math.exp(-3 * dt);
-  cam.x += (sub.x - cam.x) * kc; cam.y += (sub.y + lead - cam.y) * kc;
+  cam.x += (sub.x - cam.x) * kc; cam.y += (sub.y + (S.stage === 'title' ? camTitle() : lead) - cam.y) * kc;
   S.shake *= Math.exp(-8 * dt);
   // the steady noise is distance and nothing else: it starts 45 m off and is full at 6 m
   let dmin = 1e9;
   for (const b of beasts) dmin = Math.min(dmin, Math.hypot(b.seg[0].x - sub.x, b.seg[0].y - sub.y));
   const near = d => Math.max(0, Math.min(1, (C.nzFar - d) / (C.nzFar - 6)));
   S.glitch = (S.glitch || 0) * Math.exp(-7 * dt);
-  let target = near(dmin);
+  let target = Math.max(near(dmin), 0.35 * (S.qa || 0));
   // the large slow thing makes the same noise, weaker; it comes in the quiet part, where the noise can be learned
-  for (const c of giants) for (const g of c.seg) target = Math.max(target, 0.6 * near(Math.hypot(g.x - sub.x, g.y - sub.y)));
+  for (const c of giants) if (c.kind !== 'bell') for (const g of c.seg) target = Math.max(target, 0.6 * near(Math.hypot(g.x - sub.x, g.y - sub.y)));
   if (S.stage === 'dead') target = S.t - S.td < 0.9 ? 1 : S.t - S.td < 1.6 ? 0.55 : 0.3;
   if (S.stage === 'end') target = 0;
   S.intf += (target - S.intf) * (1 - Math.exp(-4 * dt));
@@ -1209,7 +1805,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b17';
+const BUILD = 'b18';
 const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -1225,12 +1821,13 @@ function bright(age) {
 function draw() {
   const W = SW, H = SH, k = S.k, ppm = S.ppm;
   g.setTransform(1, 0, 0, 1, 0, 0);
-  g.fillStyle = `rgba(0,0,0,${S.stage === 'play' ? Math.min(1, 1 - Math.exp(-S.dt / 0.07)) : 1})`; g.fillRect(0, 0, W, H);
+  g.fillStyle = `rgba(0,0,0,${S.stage === 'play' || S.stage === 'title' ? Math.min(1, 1 - Math.exp(-S.dt / 0.07)) : 1})`; g.fillRect(0, 0, W, H);
   const sh = S.shake * k, ox = W / 2 - cam.x * ppm + (Math.random() - 0.5) * sh, oy = H / 2 - cam.y * ppm + (Math.random() - 0.5) * sh;
   const X = x => x * ppm + ox, Y = y => y * ppm + oy;
   S.sx = X(sub.x); S.sy = Y(sub.y);
   const lw = Math.max(1.1, ppm * 0.1), dot = lw * 1.7;
   if (S.stage === 'standby') { standby(W, H, k); return; }
+  if (S.stage === 'phones' || (S.stage === 'power' && S.next === 'phones')) { phones(W, H, k); return; }
   if (DEBUG) debugField(X, Y, W, H, ppm);
   const LV = 6, lost = (S.stage === 'dead' || S.stage === 'end') && S.t - S.td > 0.9;
   for (const p of lost ? [] : pings) {
@@ -1289,6 +1886,7 @@ function draw() {
     }
     else if (e.k === 'g') { b = Math.exp(-age / 1.6); s = dot * 1.5; j = 0; }        // big and calm
     else if (e.k === 'u') { b = 0.8 * Math.exp(-age / 1.1); s = dot; j = 0; }  // bubbles
+    else if (e.k === 'c') { b = 0.75 * Math.exp(-age / 1.3); s = dot * 1.1; j = 0; }  // the one like us: small and steady
     else { b = Math.exp(-age / 0.9); s = dot * 1.9; j = 2 * k; }                // restless
     g.fillStyle = `rgba(${INK},${b})`;
     g.fillRect(px - s / 2 + (Math.random() - 0.5) * j, py - s / 2 + (Math.random() - 0.5) * j, s, s);
@@ -1297,8 +1895,11 @@ function draw() {
   for (const e of touches) { const b = Math.exp(-(S.t - e.t) / 0.5); g.fillStyle = `rgba(${INK},${b})`; g.fillRect(X(e.x) - dot / 2, Y(e.y) - dot / 2, dot, dot); }
   if (!lost) box(X, Y, k, ppm);
   if (S.stage === 'play') { listenRing(k); craft(k); bearing(W, H, k); noteDraw(k); if (S.touch) padsDraw(k); }
-  if (S.stage !== 'end' && !lost) { tape(W, H, k, ppm, Y, oy); counter(k); }
-  if (S.stage === 'play' && S.t - S.hintT < 7 && S.carry) hint(W, H, k, true);   // how to drop it: gone once it is dropped
+  if (S.stage === 'title') craft(k);
+  if ((S.stage === 'play' || S.stage === 'dead' || S.stage === 'power') && !lost) { tape(W, H, k, ppm, Y, oy); counter(k); }
+  if (S.stage === 'title' || (S.stage === 'play' && S.fromT && S.t - S.tp < 0.7)) titleDraw(W, H, k);
+  if (S.stage === 'play') intro(W, H, k);
+  if (S.stage === 'play' && S.t - S.hintT < 7 && (S.carry || MIS === 'set')) hint(W, H, k, true);   // how to drop it: gone once it is dropped
   else if (S.stage === 'play' && !S.got && !(S.pinged && S.moved && S.heard) && S.t - S.tp < 25) hint(W, H, k);
   if (S.stage === 'dead') dead(W, H, k);
   if (S.stage === 'end') ending(W, H, k);
@@ -1353,14 +1954,14 @@ function marks(X, Y, k, ppm) {
     if (c.id && lab > 3.5) { if (!c.seg) { g.fillStyle = `rgba(${INK},0.22)`; g.fillRect(x - 1.5 * k, y - 1.5 * k, 3 * k, 3 * k); } continue; }
     let a = c.id ? 1 - lab / 3.5 : since < 2 ? 1 - since / 2 : 0;
     if (a <= 0) continue;
-    if (c.kind === 'ghost' && !c.solid) a *= Math.random() < 0.3 ? 0.2 : 1;
+    if (c.kind === 'ghost' && !c.self) a *= Math.random() < 0.3 ? 0.2 : 1;
     const s = (c.r * (c.seg ? 1 : 0.85) + 1.2) * ppm, e = Math.min(10 * k, s * 0.35);
     g.strokeStyle = `rgba(${INK},${a * 0.8})`;
     g.beginPath();
     for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { g.moveTo(x + sx * s, y + sy * (s - e)); g.lineTo(x + sx * s, y + sy * s); g.lineTo(x + sx * (s - e), y + sy * s); }
     g.stroke();
     g.fillStyle = `rgba(${INK},${a * 0.85})`; g.font = `${Math.round(13 * k)}px ${KOR}`; g.textAlign = 'left'; g.textBaseline = 'bottom';
-    const txt = c.id ? '접촉 ' + pad2(c.id) + ' · ' + thingName(c) : c.kind === 'ghost' ? (c.solid ? '?' : KIND.ghost.name) : '';
+    const txt = c.id ? '접촉 ' + pad2(c.id) + ' · ' + thingName(c) : c.kind === 'ghost' ? KIND.ghost.name : '';
     const tw = g.measureText(txt).width;
     let lx = Math.max(40 * k, Math.min(x - s, SW - 52 * k - tw)), ly = y - s - 4 * k;
     if (txt && lx + tw > tagX && ly > tagY - 14 * k && ly - 15 * k < tagY + 14 * k) {
@@ -1379,23 +1980,30 @@ function marks(X, Y, k, ppm) {
 }
 // where the last signal came from, at the edge of the glass
 function bearing(W, H, k) {
-  if (!S.mark) return;
-  const age = S.t - S.mark.t;
-  if (age < 0 || age > 2.5) return;
-  const a = S.mark.a, dx = Math.cos(a), dy = Math.sin(a), ins = 46 * k;
-  const tx = dx > 0 ? (W - ins - 34 * k - S.sx) / dx : dx < 0 ? (ins - S.sx) / dx : 1e9;
-  const ty = dy > 0 ? (H - ins - S.sy) / dy : dy < 0 ? (ins - S.sy) / dy : 1e9;
-  const t = Math.max(0, Math.min(tx, ty)), al = Math.exp(-age / 0.9);
-  g.save(); g.translate(S.sx + dx * t, S.sy + dy * t); g.rotate(a);
-  g.fillStyle = `rgba(${INK},${al})`;
-  g.beginPath(); g.moveTo(12 * k, 0); g.lineTo(-5 * k, -8 * k); g.lineTo(-5 * k, 8 * k); g.closePath(); g.fill();
-  g.strokeStyle = `rgba(${INK},${al * 0.5})`; g.lineWidth = Math.max(1, 1.3 * k);
-  for (let i = 1; i <= 2; i++) { g.beginPath(); g.arc(-10 * k - i * 6 * k, 0, 6 * k + i * 5 * k, -0.7, 0.7); g.stroke(); }
-  g.restore();
+  for (const m of S.marks) {
+    const age = S.t - m.t;
+    if (age < 0 || age > 2.5) continue;
+    const a = m.a, dx = Math.cos(a), dy = Math.sin(a), ins = 46 * k;
+    const tx = dx > 0 ? (W - ins - 34 * k - S.sx) / dx : dx < 0 ? (ins - S.sx) / dx : 1e9;
+    const ty = dy > 0 ? (H - ins - S.sy) / dy : dy < 0 ? (ins - S.sy) / dy : 1e9;
+    const t = Math.max(0, Math.min(tx, ty)), al = Math.exp(-age / 0.9);
+    g.save(); g.translate(S.sx + dx * t, S.sy + dy * t); g.rotate(a);
+    g.beginPath(); g.moveTo(12 * k, 0); g.lineTo(-5 * k, -8 * k); g.lineTo(-5 * k, 8 * k); g.closePath();
+    g.lineWidth = Math.max(1, 1.3 * k);
+    if (m.k === 'it') {   // the thing: an outline, and a jagged tail
+      g.strokeStyle = `rgba(${INK},${al})`; g.lineWidth = Math.max(1.2, 1.8 * k); g.stroke();
+      g.beginPath(); g.moveTo(-9 * k, 0); for (let i = 1; i <= 4; i++) g.lineTo(-9 * k - i * 5 * k, (i % 2 ? -4 : 4) * k); g.stroke();
+    } else {
+      g.fillStyle = `rgba(${INK},${al})`; g.fill();
+      g.strokeStyle = `rgba(${INK},${al * 0.5})`;
+      for (let i = 1; i <= 2; i++) { g.beginPath(); g.arc(-10 * k - i * 6 * k, 0, 6 * k + i * 5 * k, -0.7, 0.7); g.stroke(); }
+    }
+    g.restore();
+  }
 }
 // listening: short arcs round the craft where sounds come from, newest inside, older ones carried outward
 function listenRing(k) {
-  const L = S.lis;
+  const L = Math.max(S.lis, Math.min(1, (S.qa || 0) * 1.5));
   if (L < 0.02) return;
   const x = S.sx, y = S.sy, R0 = 30 * k, dR = 5 * k, LV = 5, half = TAU / EB * 0.36, paths = [];
   for (let l = 0; l < LV; l++) paths.push(new Path2D());
@@ -1418,7 +2026,9 @@ function listenRing(k) {
 function counter(k) {
   if (S.stage === 'standby') return;
   g.fillStyle = `rgba(${INK},0.55)`; g.font = `${Math.round(15 * k)}px ${KOR}`; g.textAlign = 'left'; g.textBaseline = 'top';
-  g.fillText(S.stage === 'play' && S.t - S.tp < 4.5 ? '잠수 ' + pad2(S.dive) : '접촉 ' + pad2(ids), 42 * k, 40 * k);
+  g.fillText('접촉 ' + pad2(ids), 42 * k, 40 * k);
+  const ma = S.stage === 'play' && !S.got ? 0.35 * Math.min(1, Math.max(0, (S.t - S.tp - introEnd() + 0.6) / 0.6)) : 0;
+  if (ma > 0) { g.fillStyle = `rgba(${INK},${ma})`; g.fillText(missionLine(), 42 * k, 62 * k); }
 }
 function craft(k) {
   const x = S.sx, y = S.sy, r = 4.5 * k;
@@ -1452,6 +2062,16 @@ function tape(W, H, k, ppm, Y, oy) {
       for (const o of [-2, 2]) { g.beginPath(); g.moveTo(tx - 7 * k, y + o * k); g.lineTo(tx + 7 * k, y + o * k); g.stroke(); }
     }
   }
+  if (MIS === 'set' && !S.got && DEV_Y) {   // how deep the listener must go: a bar across the tape, and the depth
+    const y = Y(DEV_Y);
+    if (y > top && y < bot) {
+      g.strokeStyle = `rgba(${INK},0.6)`; g.lineWidth = Math.max(1.2, 1.6 * k);
+      g.beginPath(); g.moveTo(tx - 16 * k, y); g.lineTo(tx + 6 * k, y); g.stroke();
+      g.beginPath(); g.moveTo(tx + 6 * k, y); g.lineTo(tx + 6 * k, y + 8 * k); g.stroke();
+      g.lineWidth = Math.max(1, k);
+      if (Math.abs(y - yc) > 16 * k) { g.fillStyle = `rgba(${INK},0.6)`; g.fillText(String(DEV_Y), tx - 20 * k, y); }
+    }
+  }
   g.fillStyle = `rgba(${INK},0.9)`;
   g.beginPath(); g.moveTo(tx - 1 * k, yc); g.lineTo(tx - 8 * k, yc - 4 * k); g.lineTo(tx - 8 * k, yc + 4 * k); g.closePath(); g.fill();
   g.font = `${Math.round(22 * k)}px ${FIG}`;
@@ -1460,7 +2080,9 @@ function tape(W, H, k, ppm, Y, oy) {
 function hint(W, H, k, box) {
   const coarse = S.touch, a = box ? Math.min(1, (S.t - S.hintT - 0.8) / 0.6, (7 - (S.t - S.hintT)) / 0.8) * 0.75 : Math.min(1, (S.t - S.tp - 1) / 0.6) * 0.75;
   if (a <= 0) return;
-  const rows = box ? [['▲', '귀환'], [coarse ? '놓기 버튼 길게' : 'Q 누르고 있기', '놓기']]
+  const dk = coarse ? '놓기 버튼 길게' : 'Q 누르고 있기';
+  const rows = box && MIS === 'set' ? (S.got ? [['▲', '귀환']] : [['깊이 ' + DEV_Y + ' m', '도달'], [dk, '설치']])
+    : box ? [['▲', '귀환'], [dk, '놓기']]
     : coarse ? [['오른쪽 탭', '핑'], ['왼쪽 끌기', '이동'], ['멈춰 있기', '듣기']] : [['스페이스 · 클릭', '핑'], ['WASD · 누르고 있기', '이동'], ['멈춰 있기', '듣기']];
   g.font = `${Math.round(15 * k)}px ${KOR}`; g.textBaseline = 'middle';
   rows.forEach(([key, act], i) => {
@@ -1587,31 +2209,47 @@ function box(X, Y, k, ppm) {
     g.strokeStyle = `rgba(${INK},${0.4 * (1 - age / 2)})`;
     g.beginPath(); g.arc(X(p.x), Y(p.y), (1.5 + age * 5) * ppm, 0, TAU); g.stroke();
   }
-  if (B) {
+  if (B && !B.dev) {
     const a = 0.35 + 0.5 * Math.exp(-(S.t - (S.pulse ? S.pulse.t : 0)) / 0.4);
     g.fillStyle = `rgba(${INK},${a})`; g.fillRect(X(B.x) - 2 * k, Y(B.y) - 2 * k, 4 * k, 4 * k);
+  }
+  if (B && B.dev) {   // the listener: a small open square, lit as it pings
+    const a = B.act ? 0.4 + 0.5 * Math.exp(-(S.t - (B.pT - 4.5)) / 0.5) : 0.5, q = 3 * k;
+    g.strokeStyle = `rgba(${INK},${Math.min(1, a)})`; g.lineWidth = Math.max(1, 1.3 * k);
+    g.strokeRect(X(B.x) - q, Y(B.y) - q, q * 2, q * 2);
+  }
+  if (TOW && !TOW.lost && S.got) {   // the craft in tow: on its line; let go, where it was left
+    const x = X(TOW.x), y = Y(TOW.y), r = 0.9 * ppm;
+    if (TOW.on) {
+      g.strokeStyle = `rgba(${INK},0.22)`; g.lineWidth = Math.max(1, k); g.setLineDash([2 * k, 4 * k]);
+      g.beginPath(); g.moveTo(S.sx, S.sy); g.lineTo(x, y); g.stroke(); g.setLineDash([]);
+    }
+    g.strokeStyle = `rgba(${INK},${TOW.on ? 0.7 : 0.4})`; g.lineWidth = Math.max(1, 1.3 * k);
+    g.beginPath(); g.moveTo(x - r * 1.5, y); g.lineTo(x, y - r); g.lineTo(x + r * 1.5, y); g.lineTo(x, y + r); g.closePath(); g.stroke();
   }
 }
 // home with the box: our log, and the log that came up with it
 function ending(W, H, k) {
   const at = S.t - S.td, a = Math.min(1, Math.max(0, (at - 1.1) / 0.6));
   if (a <= 0) return;
-  const won = S.end === 'won', lh = 19 * k;
+  const won = S.end === 'won', lh = 19 * k, logs = won && (MIS === 'get' || MIS === 'real');
   // on a tall screen the log gives way to the path panel: only as many lines as leave it room
   const cl = condLines(W, H, k), ch = cl.length * 18 * k;
   const nr = wide(W, H) ? 11 : Math.max(3, Math.min(11, Math.floor((H - 104 * k - 180 * k - resTop(H, k) - 120 * k - ch) / lh)));
-  const rows = won ? log.slice(-nr) : [], hb = (won ? 82 * k + (rows.length + 2) * lh : 80 * k) + ch;
+  const rows = logs ? log.slice(-nr) : [], hb = (logs ? 82 * k + (rows.length + 2) * lh : 80 * k) + ch;
   const L = resBox(W, H, k, hb), top = L.T, cx = L.cx;
   g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillStyle = `rgba(${INK},${a})`; g.font = `700 ${Math.round(30 * k)}px ${KOR}`;
-  g.fillText(won ? '회수' : '생환', cx, top);
+  g.fillText(won ? MN[MIS] : '생환', cx, top);
   g.font = `${Math.round(18 * k)}px ${KOR}`;
   g.fillText('잠수 ' + pad2(S.dive) + ' · ' + pad(S.maxD) + ' m · 접촉 ' + pad2(ids), cx, top + 40 * k);
   condDraw(cl, cx, top + 66 * k, k, a);
   route(L.P, k, a, at);
-  if (!won) {
+  if (!logs) {
+    const why = won ? (MIS === 'save' ? '조난정 인양 · 응답 없음' : '청음기 · 송신 중')
+      : MIS === 'save' ? (TOW && TOW.lost ? '조난정 잃음' : '조난정 두고 옴') : MIS === 'set' ? '설치 못 함' : '회수한 기록 없음';
     g.fillStyle = `rgba(${INK},${a * 0.5})`; g.font = `${Math.round(14 * k)}px ${KOR}`; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText('회수한 기록 없음', cx, top + 72 * k + ch);
+    g.fillText(why, cx, top + 72 * k + ch);
   } else {
     const c0 = cx - 12 * k, c1 = cx + 12 * k, y0 = top + 82 * k + ch, n0 = ids - rows.length;
     g.textBaseline = 'middle';
@@ -1627,10 +2265,77 @@ function ending(W, H, k) {
     const tl = 2.2 + rows.length * 0.3 + 0.6;
     if (at > tl) {   // one more line than ours
       g.fillStyle = `rgba(${INK},${Math.random() < 0.25 ? 0.25 : 0.95})`; g.textAlign = 'left';
-      g.fillText(String(ids + 1).padStart(2, '0') + ' ' + KIND.ghost.name, c1, y0 + (rows.length + 1.4) * lh);
+      g.fillText(String(ids + 1).padStart(2, '0') + ' ' + (FOUND.has('self') ? '잠수 ' + pad2(S.dive) : KIND.ghost.name), c1, y0 + (rows.length + 1.4) * lh);
     }
   }
   if (at > 3) again(cx, H, k);
+}
+// the dive's card: its number and its task, above the craft, as the glass comes on
+const introEnd = () => (S.fromT ? 0.6 : 0) + 3.2;
+function intro(W, H, k) {
+  const at = S.t - S.tp - (S.fromT ? 0.6 : 0), a = Math.min(1, Math.max(0, at / 0.4), Math.max(0, (3.2 - at) / 0.8));
+  if (a <= 0) return;
+  const y = Math.max(90 * k, S.sy - 150 * k);
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = `rgba(${INK},${a * 0.95})`; g.font = `700 ${Math.round(28 * k)}px ${KOR}`; g.fillText('잠수 ' + pad2(S.dive), W / 2, y);
+  g.fillStyle = `rgba(${INK},${a * 0.7})`; g.font = `${Math.round(16 * k)}px ${KOR}`; g.fillText(missionLine(), W / 2, y + 36 * k);
+}
+// letters set apart, centred on x
+function spaced(txt, x, y, sp) {
+  let w = 0; for (const ch of txt) w += g.measureText(ch).width;
+  let cx = x - (w + sp * (txt.length - 1)) / 2;
+  g.textAlign = 'left';
+  for (const ch of txt) { g.fillText(ch, cx, y); cx += g.measureText(ch).width + sp; }
+  return w + sp * (txt.length - 1);
+}
+// the main screen: the name in the dark above the water, the record under it, and below, the trench this dive goes
+// down, lit by a slow ping from the craft at the surface
+function titleDraw(W, H, k) {
+  const a = S.stage === 'title' ? Math.min(1, (S.t - S.tp) / 0.9) : Math.max(0, 1 - (S.t - S.tp) / 0.6);
+  if (a <= 0) return;
+  const y = Math.max(64 * k, H * 0.13), T = 'HOLLOW RETURN';
+  let fs = 64 * k; g.font = `${fs}px ${FIG}`;
+  let w = 0; for (const ch of T) w += g.measureText(ch).width;
+  w += fs * 0.22 * (T.length - 1);
+  if (w > W * 0.84) { fs *= W * 0.84 / w; g.font = `${fs}px ${FIG}`; }
+  g.textBaseline = 'middle'; g.fillStyle = `rgba(${INK},${0.95 * a})`;
+  const tw = spaced(T, W / 2, y, fs * 0.22);
+  g.strokeStyle = `rgba(${INK},${0.3 * a})`; g.lineWidth = Math.max(1, k);
+  g.beginPath(); g.moveTo(W / 2 - tw / 2, y + fs * 0.52); g.lineTo(W / 2 + tw / 2, y + fs * 0.52); g.stroke();
+  const rec = S.dive > 0 ? ['잠수 ' + pad2(S.dive), '기록 ' + pad(S.best) + ' m', FOUND.size ? '발견 ' + pad2(FOUND.size) + ' / ' + pad2(NSEC) : ''].filter(Boolean).join(' · ') : '';
+  if (rec) { g.font = `${Math.round(15 * k)}px ${KOR}`; g.textAlign = 'center'; g.fillStyle = `rgba(${INK},${0.55 * a})`; g.fillText(rec, W / 2, y + fs * 0.52 + 26 * k); }
+  g.fillStyle = `rgba(${INK},${0.25 * a})`; g.font = `${Math.round(14 * k)}px ${FIG}`; g.textAlign = 'right'; g.textBaseline = 'alphabetic';
+  g.fillText(BUILD, W - 40 * k, H - 30 * k);
+  if (S.stage !== 'title' || S.t - S.tp < 1.2 || (S.t * 1.2) % 1 > 0.62) return;
+  g.fillStyle = `rgba(${INK},0.75)`; g.font = `${Math.round(16 * k)}px ${KOR}`; g.textAlign = 'left'; g.textBaseline = 'middle';
+  const txt = tapWord() + ' 잠수', pw = g.measureText(txt).width, x = W / 2 - pw / 2 + 9 * k, py = H - Math.max(90 * k, H * 0.12);
+  g.beginPath(); g.moveTo(x - 18 * k, py - 6 * k); g.lineTo(x - 8 * k, py); g.lineTo(x - 18 * k, py + 6 * k); g.closePath(); g.fill();
+  g.fillText(txt, x, py);
+}
+// before anything: headphones, small, and why in a line
+function phones(W, H, k) {
+  const t = S.stage === 'phones' ? S.t - S.tp : -1, s = Math.min(W * 0.1, H * 0.06, 54 * k), cx = W / 2, cy = H * 0.4;
+  g.save(); g.lineCap = 'round'; g.lineJoin = 'round';
+  g.strokeStyle = `rgba(${INK},0.9)`; g.lineWidth = Math.max(1.6, 2.4 * k);
+  const e0 = Math.PI * 0.06;
+  g.beginPath(); g.arc(cx, cy, s, Math.PI + e0, TAU - e0); g.stroke();
+  for (const e of [-1, 1]) {
+    const bx = cx + e * s * Math.cos(e0), by = cy - s * Math.sin(e0), x0 = cx + e * s * 0.93, cw = s * 0.38, ct = cy + s * 0.12, cb = cy + s * 0.8, rr = s * 0.14;
+    g.beginPath(); g.moveTo(bx, by); g.lineTo(bx, ct); g.stroke();
+    const l = x0 - cw / 2, r = x0 + cw / 2;
+    g.beginPath(); g.moveTo(l + rr, ct); g.lineTo(r - rr, ct); g.quadraticCurveTo(r, ct, r, ct + rr); g.lineTo(r, cb - rr); g.quadraticCurveTo(r, cb, r - rr, cb);
+    g.lineTo(l + rr, cb); g.quadraticCurveTo(l, cb, l, cb - rr); g.lineTo(l, ct + rr); g.quadraticCurveTo(l, ct, l + rr, ct); g.closePath(); g.stroke();
+  }
+  g.restore();
+  const ty = cy + s * 0.8 + 56 * k;
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = `rgba(${INK},0.95)`; g.font = `700 ${Math.round(24 * k)}px ${KOR}`; g.fillText('헤드폰 권장', cx, ty);
+  g.fillStyle = `rgba(${INK},0.6)`; g.font = `${Math.round(15 * k)}px ${KOR}`; g.fillText('작은 소리가 중요한 게임', cx, ty + 34 * k);
+  if (t < 1 || (S.t * 1.2) % 1 > 0.62) return;
+  g.fillStyle = `rgba(${INK},0.75)`; g.font = `${Math.round(16 * k)}px ${KOR}`; g.textAlign = 'left';
+  const txt = tapWord() + ' 계속', pw = g.measureText(txt).width, x = W / 2 - pw / 2 + 9 * k, py = H - Math.max(90 * k, H * 0.12);
+  g.beginPath(); g.moveTo(x - 18 * k, py - 6 * k); g.lineTo(x - 8 * k, py); g.lineTo(x - 18 * k, py + 6 * k); g.closePath(); g.fill();
+  g.fillText(txt, x, py);
 }
 function standby(W, H, k) {
   g.fillStyle = `rgba(${INK},0.25)`; g.font = `${Math.round(14 * k)}px ${FIG}`; g.textAlign = 'right'; g.textBaseline = 'alphabetic';
@@ -1740,10 +2445,14 @@ function fallback() {
   if (ro) ro.observe(crt);
   resize();
 }
+// how far on the glass is: warming up from a point, or going out to one
+const power = () => S.stage === 'power' ? Math.max(0, Math.min(1, (S.t - S.tp) / 0.75)) : S.off ? Math.max(0, 1 - (S.t - S.off) / 0.45) : 1;
 function present() {
   if (!gl) {
     if (!ctx2) return;
-    ctx2.drawImage(scn, 0, 0);
+    const pw = power();
+    if (pw < 1) { ctx2.fillStyle = '#000'; ctx2.fillRect(0, 0, scn.width, scn.height); ctx2.globalAlpha = pw; }
+    ctx2.drawImage(scn, 0, 0); ctx2.globalAlpha = 1;
     if ((S.glitch || 0) > 0.04) { const hh = scn.height * (0.02 + 0.08 * Math.random() * S.glitch), y = Math.random() * (scn.height - hh); ctx2.drawImage(scn, 0, y, scn.width, hh, (Math.random() - 0.5) * scn.width * 0.3 * S.glitch, y, scn.width, hh); }
     return;
   }
@@ -1756,7 +2465,7 @@ function present() {
   gl.uniform1i(U('s'), 0);
   gl.uniform2f(U('res'), GLW, GLH); gl.uniform2f(U('tx'), 1 / SW, 1 / SH);
   gl.uniform1f(U('t'), S.t); gl.uniform1f(U('nz'), S.intf); gl.uniform1f(U('tr'), S.glitch || 0);
-  gl.uniform1f(U('pw'), S.stage === 'power' ? Math.min(1, (S.t - S.tp) / 0.75) : 1);
+  gl.uniform1f(U('pw'), power());
   gl.uniform1f(U('lines'), crt.clientHeight / 2.2);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
@@ -1767,7 +2476,7 @@ function diag(dt) {
   if (location.hash !== '#diag') { if (diagBox.textContent) diagBox.textContent = ''; return; }
   dAcc += dt; dN++;
   if (dAcc < 0.5) return;
-  diagBox.textContent = [BUILD + ' ' + (gl ? 'webgl' : '2d'), glInfo, 'scene ' + SW + 'x' + SH + '  glass ' + GLW + 'x' + GLH, 'fps ' + (dN / dAcc).toFixed(0) + '  stage ' + S.stage + '  t ' + S.t.toFixed(1), 'pings ' + pings.length + '  depth ' + sub.y.toFixed(1) + '  sound ' + sfx.state(), 'phase ' + S.phase + '  dread ' + (S.dread || 0).toFixed(2) + '  contacts ' + ids + '  things ' + nearC.length + '  box ' + (S.got ? (S.carry ? 'carry' : 'dropped') : 'below'), 'dive ' + S.dive + '  listen ' + (S.lis || 0).toFixed(2) + '  past ' + past.length, 'ter ' + TER + '  bt ' + BTK + '  ev ' + Object.keys(EV).filter(e => EV[e]).join(',')].join('\n');
+  diagBox.textContent = [BUILD + ' ' + (gl ? 'webgl' : '2d'), glInfo, 'scene ' + SW + 'x' + SH + '  glass ' + GLW + 'x' + GLH, 'fps ' + (dN / dAcc).toFixed(0) + '  stage ' + S.stage + '  t ' + S.t.toFixed(1), 'pings ' + pings.length + '  depth ' + sub.y.toFixed(1) + '  sound ' + sfx.state(), 'phase ' + S.phase + '  dread ' + (S.dread || 0).toFixed(2) + '  contacts ' + ids + '  things ' + nearC.length + '  box ' + (S.got ? (S.carry ? 'carry' : 'dropped') : 'below'), 'dive ' + S.dive + '  listen ' + (S.lis || 0).toFixed(2) + '  past ' + past.length, SITE + '/' + VAR + '/' + BIO + '  ' + MIS + '  bt ' + BTK + '  ev ' + Object.keys(EV).filter(e => EV[e]).join(',')].join('\n');
   dAcc = 0; dN = 0;
 }
 
@@ -1868,17 +2577,51 @@ const sfx = (() => {
       if (!A) return; const t = A.currentTime;
       [[660, 0], [990, 0.12]].forEach(([f, dt]) => { const o = A.createOscillator(); o.frequency.value = f; env(o, t + dt, 0.006, 0.09, 0.7, [M, wet]); o.start(t + dt); o.stop(t + dt + 0.8); });
     },
-    // the signal from below: two clean pips, quieter the farther it is
-    signal(d, odd) {
+    // the signal from below: two clean pips, quieter the farther it is. A false one is the same two pips a shade
+    // apart from each other, each wavering a little; close by, ours turns out to be a ping, a false one a ping sung back
+    signal(d, odd, fake) {
       if (!A) return; const t = A.currentTime, f = Math.max(0, 1 - d / 450), v = 0.05 + 0.12 * f, lp = filt('lowpass', 900 + 1600 * f);
-      const near = Math.max(0, Math.min(1, (110 - d) / 70));   // close by, it is a ping: ours
+      const near = Math.max(0, Math.min(1, (110 - d) / 70));
       lp.connect(M); lp.connect(wet);
       if (near < 1) [0, 0.2].forEach((dt, i) => {
         const o = A.createOscillator(); o.type = 'square';
-        o.frequency.value = (i ? 932 : 880) * (odd ? 1 - Math.random() * 0.06 : 1);
-        env(o, t + dt, 0.004, v * 0.5 * (1 - near), odd && i ? 0.5 : 0.12, [lp]); o.start(t + dt); o.stop(t + dt + 0.7);
+        o.frequency.value = (i ? 932 : 880) * (fake ? (i ? 1.022 : 0.981) : 1) * (odd ? 1 - Math.random() * 0.06 : 1);
+        if (fake) { const w = A.createOscillator(), wg = A.createGain(); w.frequency.value = 6 + Math.random() * 2; wg.gain.value = 7; w.connect(wg); wg.connect(o.frequency); w.start(t + dt); w.stop(t + dt + 0.8); }
+        env(o, t + dt, 0.004, v * 0.5 * (1 - near), (odd || fake) && i ? 0.5 : 0.12, [lp]); o.start(t + dt); o.stop(t + dt + 0.8);
       });
-      if (near > 0) this.beacon(d, near);
+      if (near > 0) fake ? this.mimic(d * 0.6) : this.beacon(d, near);
+    },
+    // the thing, roused: a low torn bellow from where it is, swelling for a second and dying over three
+    roar(d, p = 0, vol = 1) {
+      if (!A) return; const t = A.currentTime, v = vol * Math.max(0.3, 1 - d / 320) ** 0.8;
+      const ws = A.createWaveShaper(), cv = new Float32Array(256);
+      for (let i = 0; i < 256; i++) { const x = i / 128 - 1; cv[i] = Math.tanh(x * 4); }
+      ws.curve = cv;
+      const lp = filt('lowpass', Math.max(260, 900 - d * 2.2)), g0 = A.createGain(), pn = A.createStereoPanner ? A.createStereoPanner() : null;
+      g0.gain.setValueAtTime(0.0001, t); g0.gain.exponentialRampToValueAtTime(0.55 * v, t + 1.0); g0.gain.exponentialRampToValueAtTime(0.0001, t + 4.5);
+      ws.connect(lp); lp.connect(g0);
+      if (pn) { pn.pan.value = p; g0.connect(pn); pn.connect(M); pn.connect(wet); } else { g0.connect(M); g0.connect(wet); }
+      for (const [f0, f1, gv] of [[58, 36, 0.5], [87, 52, 0.35], [61, 33, 0.3]]) {
+        const o = A.createOscillator(), og = A.createGain(); o.type = 'sawtooth';
+        o.frequency.setValueAtTime(f0 * 0.8, t); o.frequency.exponentialRampToValueAtTime(f0, t + 0.9); o.frequency.exponentialRampToValueAtTime(f1, t + 4.4);
+        og.gain.value = gv; o.connect(og); og.connect(ws); o.start(t); o.stop(t + 4.6);
+      }
+      const s = src(brown, true), bp = filt('bandpass', 320, 0.7), sg = A.createGain(); sg.gain.value = 0.9;
+      s.connect(bp); bp.connect(sg); sg.connect(ws); s.start(t); s.stop(t + 4.6);
+    },
+    // under everything in the hunt: a soft low lub-dub
+    beat(v) {
+      if (!A) return; const t = A.currentTime;
+      [[0, 58, 1], [0.2, 50, 0.7]].forEach(([dt, f, k]) => {
+        const o = A.createOscillator(); o.frequency.setValueAtTime(f, t + dt); o.frequency.exponentialRampToValueAtTime(f * 0.7, t + dt + 0.2);
+        env(o, t + dt, 0.01, 0.22 * v * k, 0.22, [M]); o.start(t + dt); o.stop(t + dt + 0.3);
+      });
+    },
+    // the glass goes out: a soft falling tone
+    off() {
+      if (!A) return; const t = A.currentTime, o = A.createOscillator();
+      o.type = 'triangle'; o.frequency.setValueAtTime(520, t); o.frequency.exponentialRampToValueAtTime(60, t + 0.4);
+      env(o, t, 0.005, 0.08, 0.4, [M]); o.start(t); o.stop(t + 0.5);
     },
     beacon(d, k = 1) {
       if (!A) return; const t = A.currentTime, o = A.createOscillator(), lp = filt('lowpass', Math.max(600, 2600 - d * 14));
@@ -1954,8 +2697,13 @@ const sfx = (() => {
 /* ---------- input ---------- */
 function press() {
   sfx.init();
-  if (S.stage === 'standby') { S.stage = 'power'; S.tp = S.t; return true; }
-  if (S.stage === 'dead' || S.stage === 'end') { if (S.t - S.td > (S.stage === 'end' ? 3 : 1.8)) { reset(); S.stage = 'power'; S.tp = S.t; } return true; }
+  if (S.stage === 'standby') { S.stage = 'power'; S.tp = S.t; S.next = 'phones'; return true; }
+  if (S.stage === 'phones') {
+    if (S.t - S.tp > 0.4) { S.stage = 'title'; S.tp = S.t; S.tpg = S.t + 0.6; cam.x = sub.x; cam.y = sub.y + camTitle(); }
+    return true;
+  }
+  if (S.stage === 'title') { if (S.t - S.tp > 0.5) { S.fromT = true; beginDive(); } return true; }
+  if (S.stage === 'dead' || S.stage === 'end') { if (!S.off && S.t - S.td > (S.stage === 'end' ? 3 : 1.8)) { S.off = S.t; sfx.off(); } return true; }
   return S.stage !== 'play';
 }
 wrap.addEventListener('pointerdown', e => {
@@ -2020,7 +2768,7 @@ function start(d) {
   requestAnimationFrame(frame);
 }
 window.claude?.hot?.snapshot?.(() => ({ seed, x: sub.x, y: sub.y, best: S.best, b: beasts.map(b => [b.seg[0].x, b.seg[0].y]) }));
-window.__dive = { S, sub, cam, C, ping, becho_dbg: () => becho, open, update, axis, fallback, get beasts() { return beasts; }, get pings() { return pings; }, get things() { return things; }, get giants() { return giants; }, get ids() { return ids; }, newGiant, spawnGhost, genThings, placeThing, KIND, take, drop, get SRCW() { return SRCW; }, nearC_dbg: () => nearC.map(c => c.kind + '@' + c.x.toFixed(1) + ',' + c.y.toFixed(1)).join(' '), get log() { return log; }, get B() { return B; }, finish, keys, reset, place, newBeast, ear, hist, earAdd, get past() { return past; }, forget() { past = []; try { localStorage.removeItem('simhae-past'); } catch (e) {} }, remember, thingName, get EV() { return EV; }, get TER() { return TER; }, get BTK() { return BTK; }, get BT() { return BT; }, TP, rockfall, wakeTrap, halfW, terrain, get SEC() { return SEC; }, get FOUND() { return FOUND; }, get notes() { return notes; }, found, secStep, cast, los, PLACES, pads, get ptrs() { return ptrs; } };
+window.__dive = { S, sub, cam, C, ping, becho_dbg: () => becho, open, update, axis, fallback, get beasts() { return beasts; }, get pings() { return pings; }, get things() { return things; }, get giants() { return giants; }, get ids() { return ids; }, newGiant, spawnGhost, genThings, placeThing, KIND, take, drop, get SRCW() { return SRCW; }, nearC_dbg: () => nearC.map(c => c.kind + '@' + c.x.toFixed(1) + ',' + c.y.toFixed(1)).join(' '), get log() { return log; }, get B() { return B; }, finish, keys, reset, place, newBeast, ear, hist, earAdd, get past() { return past; }, forget() { past = []; try { localStorage.removeItem('simhae-past'); } catch (e) {} }, remember, thingName, get EV() { return EV; }, get BTK() { return BTK; }, get BT() { return BT; }, get SITE() { return SITE; }, get VAR() { return VAR; }, get BIO() { return BIO; }, get MIS() { return MIS; }, get TB() { return TB; }, tubeAt, get SIG() { return SIG; }, get TOW() { return TOW; }, get CAV() { return CAV; }, get VO() { return VO; }, get clouds() { return clouds; }, huntStart, get DEV_Y() { return DEV_Y; }, missionLine, rockfall, wakeTrap, halfW, terrain, get SEC() { return SEC; }, get FOUND() { return FOUND; }, get notes() { return notes; }, found, secStep, cast, los, PLACES, pads, get ptrs() { return ptrs; } };
 window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
 }
 </script>
