@@ -806,7 +806,7 @@ function listenStep(dt) {
 }
 
 /* ---------- state ---------- */
-const S = { stage: 'standby', t: 0, dt: 0.016, tp: 0, td: 0, cd: 0, bcd: 0, shake: 0, intf: 0, maxD: 0, best: 0, moved: false, pinged: false, auto: 0, k: 1, ppm: 10, sx: 0, sy: 0 };
+const S = { touch: matchMedia('(pointer: coarse)').matches, stage: 'standby', t: 0, dt: 0.016, tp: 0, td: 0, cd: 0, bcd: 0, shake: 0, intf: 0, maxD: 0, best: 0, moved: false, pinged: false, auto: 0, k: 1, ppm: 10, sx: 0, sy: 0 };
 const sub = { x: 0, y: 3, vx: 0, vy: 0 };
 const cam = { x: 0, y: 0 };
 let pings = [], becho = [], touches = [], beasts = [], pend = [], mimics = [], pulses = [];
@@ -982,15 +982,32 @@ function stepBeast(b, dt) {
 
 /* ---------- the craft ---------- */
 const keys = new Set(), ptrs = new Map();
+// on a touch screen: a stick wherever the left thumb comes down (it follows if the thumb runs past its edge), a ping
+// button for the right thumb (the whole right half pings), and while the box is carried a button to hold to let it go.
+// Sizes in CSS pixels; drawn on the scope, so they glow like everything else on it
+function pads() {
+  const W = crt.clientWidth, H = crt.clientHeight, s = Math.max(0.85, Math.min(1.25, Math.min(W, H) / 400)), wd = W > H;
+  const pr = 38 * s, px = W - 46 - pr, py = H - 40 - pr, dr = 30 * s, R = 50 * s;
+  const dx = wd ? px - pr - 24 - dr : px, dy = wd ? py : py - pr - 24 - dr;
+  return { s, pr, px, py, dr, dx, dy, R, gx: 40 + R, gy: H - 44 - R, split: W * 0.5, top: Math.min(py - pr, S.carry && !wd ? dy - dr : 1e9) - 14 };
+}
 function input() {
   let on = false, ix = (keys.has('d') || keys.has('arrowright') ? 1 : 0) - (keys.has('a') || keys.has('arrowleft') ? 1 : 0);
   let iy = (keys.has('s') || keys.has('arrowdown') ? 1 : 0) - (keys.has('w') || keys.has('arrowup') ? 1 : 0);
+  let mouse = null;
   for (const p of ptrs.values()) {
-    if (S.t - p.t0 < 0.12 && p.dist < 14) continue;
+    if (p.role === 'drop') on = true;
+    else if (p.role === 'stick') {
+      const R = pads().R, dx = p.x - p.bx, dy = p.y - p.by, l = Math.hypot(dx, dy), dz = R * 0.15;
+      if (l > dz) { const m = Math.min(1, (l - dz) / (R - dz)); ix += dx / l * m; iy += dy / l * m; }
+    } else if (p.role === 'mouse' && !mouse) mouse = p;
+  }
+  // with a mouse: held, the craft goes toward the pointer; held on the craft while carrying, the box is let go
+  const p = mouse;
+  if (p && !(S.t - p.t0 < 0.12 && p.dist < 14)) {
     const dx = p.x * S.k - S.sx, dy = p.y * S.k - S.sy, l = Math.hypot(dx, dy), dead = (S.carry ? 24 : 10) * S.k;
     if (S.carry && l < dead && S.t - p.t0 > 0.25) on = true;
     if (l > dead) { const m = Math.min(1, (l - dead) / (Math.min(SW, SH) * 0.22)); ix += dx / l * m; iy += dy / l * m; }
-    break;
   }
   S.onCraft = on;
   const m = Math.hypot(ix, iy);
@@ -1192,7 +1209,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b16';
+const BUILD = 'b17';
 const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -1279,12 +1296,39 @@ function draw() {
   if (!lost) marks(X, Y, k, ppm);
   for (const e of touches) { const b = Math.exp(-(S.t - e.t) / 0.5); g.fillStyle = `rgba(${INK},${b})`; g.fillRect(X(e.x) - dot / 2, Y(e.y) - dot / 2, dot, dot); }
   if (!lost) box(X, Y, k, ppm);
-  if (S.stage === 'play') { listenRing(k); craft(k); bearing(W, H, k); noteDraw(k); }
+  if (S.stage === 'play') { listenRing(k); craft(k); bearing(W, H, k); noteDraw(k); if (S.touch) padsDraw(k); }
   if (S.stage !== 'end' && !lost) { tape(W, H, k, ppm, Y, oy); counter(k); }
   if (S.stage === 'play' && S.t - S.hintT < 7 && S.carry) hint(W, H, k, true);   // how to drop it: gone once it is dropped
   else if (S.stage === 'play' && !S.got && !(S.pinged && S.moved && S.heard) && S.t - S.tp < 25) hint(W, H, k);
   if (S.stage === 'dead') dead(W, H, k);
   if (S.stage === 'end') ending(W, H, k);
+}
+// the touch pads: faint while idle, brighter under a thumb. They stand still on the glass, so the afterglow piles
+// them up: an area filled in gets a fraction of the brightness a line would
+function padsDraw(k) {
+  const L = pads(), live = [...ptrs.values()], st = live.find(p => p.role === 'stick'), s = L.s * k;
+  g.lineWidth = Math.max(1.2, 1.5 * k); g.textAlign = 'center'; g.textBaseline = 'middle';
+  // the stick: a ring where the thumb came down and a dot where it is now; while idle, a faint one where it usually goes
+  const bx = (st ? st.bx : L.gx) * k, by = (st ? st.by : L.gy) * k, R = L.R * k;
+  let kx = bx, ky = by;
+  if (st) { const dx = (st.x - st.bx) * k, dy = (st.y - st.by) * k, l = Math.hypot(dx, dy), f = l > R ? R / l : 1; kx += dx * f; ky += dy * f; }
+  g.strokeStyle = `rgba(${INK},${st ? 0.35 : 0.12})`; g.beginPath(); g.arc(bx, by, R, 0, TAU); g.stroke();
+  if (st) { g.fillStyle = `rgba(${INK},0.07)`; g.beginPath(); g.arc(kx, ky, 15 * s, 0, TAU); g.fill(); }
+  g.strokeStyle = `rgba(${INK},${st ? 0.5 : 0.12})`; g.beginPath(); g.arc(kx, ky, 15 * s, 0, TAU); g.stroke();
+  // ping: bright once it can go again; while it cannot, an arc fills back round it
+  const x = L.px * k, y = L.py * k, r = L.pr * k, ready = S.cd <= 0;
+  if (S.t - (S.pt || -9) < 0.18) { g.fillStyle = `rgba(${INK},0.06)`; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); }
+  g.strokeStyle = `rgba(${INK},${ready ? 0.55 : 0.18})`; g.beginPath(); g.arc(x, y, r, 0, TAU); g.stroke();
+  if (!ready) { g.strokeStyle = `rgba(${INK},0.6)`; g.beginPath(); g.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + TAU * (1 - S.cd / C.cd)); g.stroke(); }
+  g.font = `${Math.round(17 * s)}px ${KOR}`; g.fillStyle = `rgba(${INK},${ready ? 0.8 : 0.3})`; g.fillText('핑', x, y);
+  // let go: only while the box is carried; held, it fills, and at full the box is down
+  if (S.carry) {
+    const x2 = L.dx * k, y2 = L.dy * k, r2 = L.dr * k, held = live.some(p => p.role === 'drop');
+    if (held) { g.fillStyle = `rgba(${INK},0.03)`; g.beginPath(); g.arc(x2, y2, r2, 0, TAU); g.fill(); }
+    g.strokeStyle = `rgba(${INK},0.4)`; g.beginPath(); g.arc(x2, y2, r2, 0, TAU); g.stroke();
+    if (S.dh > 0) { g.strokeStyle = `rgba(${INK},0.9)`; g.beginPath(); g.arc(x2, y2, r2, -Math.PI / 2, -Math.PI / 2 + TAU * Math.min(1, S.dh)); g.stroke(); }
+    g.font = `${Math.round(14 * s)}px ${KOR}`; g.fillStyle = `rgba(${INK},0.7)`; g.fillText('놓기', x2, y2);
+  }
 }
 // what was just found, said once over the craft
 function noteDraw(k) {
@@ -1300,7 +1344,7 @@ function marks(X, Y, k, ppm) {
   g.lineWidth = Math.max(1, k);
   // the depth readout beside the craft at the right edge (see tape): a label that would run into it goes up above it
   g.font = `${Math.round(22 * k)}px ${FIG}`;
-  const tagX = SW - Math.round(30 * k) - 12 * k - g.measureText(pad(sub.y)).width - 8 * k, tagY = Math.max(SH * 0.1, Math.min(SH * 0.9, S.sy));
+  const tagX = SW - Math.round(30 * k) - 12 * k - g.measureText(pad(sub.y)).width - 8 * k, tagY = Math.max(SH * 0.1, Math.min(tapeBot(SH, k), S.sy));
   const put = [];   // labels already written this frame: a new one that would run into one goes up above it
   for (const c of things.concat(giants)) {
     const cx = c.seg ? c.seg[3].x : c.x, cy = c.seg ? c.seg[3].y : c.y, x = X(cx), y = Y(cy);
@@ -1387,8 +1431,10 @@ function craft(k) {
     g.beginPath(); g.arc(x, y, 12 * k, -Math.PI / 2, -Math.PI / 2 + TAU * (1 - S.cd / C.cd)); g.stroke();
   }
 }
+// the depth tape's lower end: above the touch buttons when they show
+const tapeBot = (H, k) => S.touch && S.stage === 'play' ? Math.max(H * 0.45, Math.min(H * 0.9, pads().top * k)) : H * 0.9;
 function tape(W, H, k, ppm, Y, oy) {
-  const tx = W - Math.round(30 * k), top = H * 0.1, bot = H * 0.9;
+  const tx = W - Math.round(30 * k), top = H * 0.1, bot = tapeBot(H, k);
   g.lineWidth = Math.max(1, k);
   g.strokeStyle = `rgba(${INK},0.2)`; g.beginPath(); g.moveTo(tx, top); g.lineTo(tx, bot); g.stroke();
   const yc = Math.max(top, Math.min(bot, S.sy));
@@ -1412,13 +1458,15 @@ function tape(W, H, k, ppm, Y, oy) {
   g.fillText(pad(sub.y), tx - 12 * k, yc);
 }
 function hint(W, H, k, box) {
-  const coarse = matchMedia('(pointer: coarse)').matches, a = box ? Math.min(1, (S.t - S.hintT - 0.8) / 0.6, (7 - (S.t - S.hintT)) / 0.8) * 0.75 : Math.min(1, (S.t - S.tp - 1) / 0.6) * 0.75;
+  const coarse = S.touch, a = box ? Math.min(1, (S.t - S.hintT - 0.8) / 0.6, (7 - (S.t - S.hintT)) / 0.8) * 0.75 : Math.min(1, (S.t - S.tp - 1) / 0.6) * 0.75;
   if (a <= 0) return;
-  const rows = box ? [['▲', '귀환'], [coarse ? '기체 누르고 있기' : 'Q 누르고 있기', '놓기']]
-    : coarse ? [['탭', '핑'], ['누르고 있기', '이동'], ['멈춰 있기', '듣기']] : [['스페이스 · 클릭', '핑'], ['WASD · 누르고 있기', '이동'], ['멈춰 있기', '듣기']];
+  const rows = box ? [['▲', '귀환'], [coarse ? '놓기 버튼 길게' : 'Q 누르고 있기', '놓기']]
+    : coarse ? [['오른쪽 탭', '핑'], ['왼쪽 끌기', '이동'], ['멈춰 있기', '듣기']] : [['스페이스 · 클릭', '핑'], ['WASD · 누르고 있기', '이동'], ['멈춰 있기', '듣기']];
   g.font = `${Math.round(15 * k)}px ${KOR}`; g.textBaseline = 'middle';
   rows.forEach(([key, act], i) => {
-    const y = H - (26 + (rows.length - i) * 26) * k;
+    // on a tall touch screen the stick and the ping button fill the bottom, so the words go above the stick;
+    // on a wide one there is room between them
+    const y = H - ((coarse && W <= H ? pads().R * 2 + 70 : 26) + (rows.length - i) * 26) * k;
     g.fillStyle = `rgba(${INK},${a * 0.6})`; g.textAlign = 'right'; g.fillText(key, W / 2 - 10 * k, y);
     g.fillStyle = `rgba(${INK},${a})`; g.textAlign = 'left'; g.fillText(act, W / 2 + 10 * k, y);
   });
@@ -1464,7 +1512,7 @@ function again(cx, H, k) {
 // result screens: the words in a block, and a panel for the path; side by side on a wide screen, stacked on a tall one
 const wide = (W, H) => W > H * 1.1;
 // a touch screen is tapped; with a mouse it is clicked
-const tapWord = () => matchMedia('(pointer: coarse)').matches ? '탭하여' : '클릭하여';
+const tapWord = () => S.touch ? '탭하여' : '클릭하여';
 const resTop = (H, k) => Math.max(64 * k, H * 0.08) + 20 * k;
 function resBox(W, H, k, hb) {
   if (wide(W, H)) return { cx: W * 0.4, T: H / 2 - hb / 2 + 20 * k, P: { x: W * 0.66, y: H * 0.12, w: W * 0.22, h: H * 0.74 } };
@@ -1913,19 +1961,31 @@ function press() {
 wrap.addEventListener('pointerdown', e => {
   e.preventDefault(); crt.focus();
   try { wrap.setPointerCapture(e.pointerId); } catch (_) {}
+  S.touch = e.pointerType !== 'mouse';   // whichever was used last: the pads show for touch, and go for a mouse
   if (press()) return;
-  const r = crt.getBoundingClientRect();
-  ptrs.set(e.pointerId, { x: e.clientX - r.left, y: e.clientY - r.top, x0: e.clientX, y0: e.clientY, t0: S.t, dist: 0 });
+  const r = crt.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  let role = 'mouse';
+  if (S.touch) {   // what a touch is for is settled where it comes down
+    const L = pads();
+    if (S.carry && Math.hypot(x - L.dx, y - L.dy) < L.dr + 16) role = 'drop';
+    else if (x >= L.split || Math.hypot(x - L.px, y - L.py) < L.pr + 16) { role = 'ping'; S.pt = S.t; ping(); }
+    else role = 'stick';
+  }
+  ptrs.set(e.pointerId, { x, y, bx: x, by: y, x0: e.clientX, y0: e.clientY, t0: S.t, dist: 0, role });
 });
 wrap.addEventListener('pointermove', e => {
   const p = ptrs.get(e.pointerId); if (!p) return;
   const r = crt.getBoundingClientRect();
   p.x = e.clientX - r.left; p.y = e.clientY - r.top; p.dist = Math.max(p.dist, Math.hypot(e.clientX - p.x0, e.clientY - p.y0));
+  if (p.role === 'stick') {   // past the edge, the stick comes along, so turning back is as quick as setting off
+    const R = pads().R, dx = p.x - p.bx, dy = p.y - p.by, l = Math.hypot(dx, dy);
+    if (l > R) { p.bx += dx / l * (l - R); p.by += dy / l * (l - R); }
+  }
 });
 const lift = e => {
   const p = ptrs.get(e.pointerId); if (!p) return;
   ptrs.delete(e.pointerId);
-  if (e.type === 'pointerup' && S.t - p.t0 < 0.22 && p.dist < 14) ping();
+  if (e.type === 'pointerup' && p.role === 'mouse' && S.t - p.t0 < 0.22 && p.dist < 14) ping();
 };
 wrap.addEventListener('pointerup', e => { sfx.init(); lift(e); }); wrap.addEventListener('pointercancel', lift);
 wrap.addEventListener('contextmenu', e => e.preventDefault());
@@ -1960,7 +2020,7 @@ function start(d) {
   requestAnimationFrame(frame);
 }
 window.claude?.hot?.snapshot?.(() => ({ seed, x: sub.x, y: sub.y, best: S.best, b: beasts.map(b => [b.seg[0].x, b.seg[0].y]) }));
-window.__dive = { S, sub, cam, C, ping, becho_dbg: () => becho, open, update, axis, fallback, get beasts() { return beasts; }, get pings() { return pings; }, get things() { return things; }, get giants() { return giants; }, get ids() { return ids; }, newGiant, spawnGhost, genThings, placeThing, KIND, take, drop, get SRCW() { return SRCW; }, nearC_dbg: () => nearC.map(c => c.kind + '@' + c.x.toFixed(1) + ',' + c.y.toFixed(1)).join(' '), get log() { return log; }, get B() { return B; }, finish, keys, reset, place, newBeast, ear, hist, earAdd, get past() { return past; }, forget() { past = []; try { localStorage.removeItem('simhae-past'); } catch (e) {} }, remember, thingName, get EV() { return EV; }, get TER() { return TER; }, get BTK() { return BTK; }, get BT() { return BT; }, TP, rockfall, wakeTrap, halfW, terrain, get SEC() { return SEC; }, get FOUND() { return FOUND; }, get notes() { return notes; }, found, secStep, cast, los, PLACES };
+window.__dive = { S, sub, cam, C, ping, becho_dbg: () => becho, open, update, axis, fallback, get beasts() { return beasts; }, get pings() { return pings; }, get things() { return things; }, get giants() { return giants; }, get ids() { return ids; }, newGiant, spawnGhost, genThings, placeThing, KIND, take, drop, get SRCW() { return SRCW; }, nearC_dbg: () => nearC.map(c => c.kind + '@' + c.x.toFixed(1) + ',' + c.y.toFixed(1)).join(' '), get log() { return log; }, get B() { return B; }, finish, keys, reset, place, newBeast, ear, hist, earAdd, get past() { return past; }, forget() { past = []; try { localStorage.removeItem('simhae-past'); } catch (e) {} }, remember, thingName, get EV() { return EV; }, get TER() { return TER; }, get BTK() { return BTK; }, get BT() { return BT; }, TP, rockfall, wakeTrap, halfW, terrain, get SEC() { return SEC; }, get FOUND() { return FOUND; }, get notes() { return notes; }, found, secStep, cast, los, PLACES, pads, get ptrs() { return ptrs; } };
 window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
 }
 </script>
