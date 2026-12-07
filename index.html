@@ -1332,68 +1332,114 @@ function reset(sd, at, force) {
 // knock far off. pair: two smaller ones. still: does not move at all, except for a few seconds after a sound, and then
 // fast. guard: big, and keeps to one place until the task is done; it hears only what is made near that place, and
 // follows no farther. mimic: answers a ping from where it is not, and before that, sings the signal now and then
+// body: how wide it is (meters, before scale) from the snout (t = 0) to the tail (t = 1)
+const SNOUT = (t, r0, rm, tm, rt, e) => t < tm ? r0 + (rm - r0) * Math.sin(t / tm * Math.PI / 2) : rt + (rm - rt) * (1 - (t - tm) / (1 - tm)) ** e;
 const BTS = {
-  normal: { hunt: C.hunt, chase: C.chase, drift: C.drift, sense: C.sense, senseStill: C.senseStill, hearPing: C.hearPing, hearBump: C.hearBump, hearEngine: C.hearEngine, loudV: C.loudV, n: 1, segN: C.segN, scale: 1 },
-  fast: { hunt: 6.2, chase: 4.4, drift: 2.8, sense: 5, senseStill: 3.2, hearPing: 170, hearBump: 0, hearEngine: 0, loudV: 99, n: 1, segN: 11, scale: 1.1, thick: 0.55 },
-  keen: { hunt: 4.2, chase: 3.5, drift: 1.8, sense: 7, senseStill: 4.2, hearPing: 170, pingDeaf: true, hearBump: 60, hearEngine: 40, loudV: 1.2, n: 1, segN: 13, scale: 1.2 },
-  pair: { hunt: 4.5, chase: 3.6, drift: 2.0, sense: 5.5, senseStill: 3.2, hearPing: 140, hearBump: 26, hearEngine: 11, loudV: 2.6, n: 2, segN: 8, scale: 0.75 },
-  still: { hunt: 6.8, chase: 4.8, drift: 3.0, sense: 6, senseStill: 0, hearPing: 160, hearBump: 34, hearEngine: 0, loudV: 99, n: 1, segN: 9, scale: 1, thick: 1.3, freeze: true },
-  guard: { hunt: 4.6, chase: 4.1, drift: 2.0, sense: 5.5, senseStill: 3, hearPing: 150, hearBump: 34, hearEngine: 13, loudV: 2.0, n: 1, segN: 12, scale: 1.45, thick: 1.15, guard: true },
-  mimic: { hunt: 5.0, chase: 3.9, drift: 2.2, sense: 6, senseStill: 3.6, hearPing: 150, hearBump: 30, hearEngine: 13, loudV: 2.4, n: 1, segN: 11, scale: 1, mimic: true },
+  normal: { hunt: C.hunt, chase: C.chase, drift: C.drift, sense: C.sense, senseStill: C.senseStill, hearPing: C.hearPing, hearBump: C.hearBump, hearEngine: C.hearEngine, loudV: C.loudV, n: 1, segN: C.segN, scale: 1,
+    body: t => SNOUT(t, 0.8, 1.6, 0.2, 0.15, 0.7) },
+  fast: { hunt: 6.2, chase: 4.4, drift: 2.8, sense: 5, senseStill: 3.2, hearPing: 170, hearBump: 0, hearEngine: 0, loudV: 99, n: 1, segN: 15, scale: 1.1,
+    body: t => Math.max(t < 0.42 ? 0.15 + 1.2 * Math.sin(Math.PI * t / 0.42) ** 0.8 : 0, 0.05 + 0.3 * (1 - t)) },
+  keen: { hunt: 4.2, chase: 3.5, drift: 1.8, sense: 7, senseStill: 4.2, hearPing: 170, pingDeaf: true, hearBump: 60, hearEngine: 40, loudV: 1.2, n: 1, segN: 13, scale: 1.2,
+    body: t => SNOUT(t, 0.7, 1.4, 0.2, 0.15, 0.8) },
+  pair: { hunt: 4.5, chase: 3.6, drift: 2.0, sense: 5.5, senseStill: 3.2, hearPing: 140, hearBump: 26, hearEngine: 11, loudV: 2.6, n: 2, segN: 9, scale: 1,
+    body: t => SNOUT(t, 0.8, 1.5, 0.2, 0.2, 1.2) },
+  still: { hunt: 6.8, chase: 4.8, drift: 3.0, sense: 6, senseStill: 0, hearPing: 160, hearBump: 34, hearEngine: 0, loudV: 99, n: 1, segN: 9, scale: 1, freeze: true,
+    body: t => SNOUT(t, 1.7, 2.4, 0.15, 0.35, 0.9) },
+  guard: { hunt: 4.6, chase: 4.1, drift: 2.0, sense: 5.5, senseStill: 3, hearPing: 150, hearBump: 34, hearEngine: 13, loudV: 2.0, n: 1, segN: 12, scale: 1.45, guard: true,
+    body: t => SNOUT(t, 1.3, 1.8, 0.12, 0.3, 1.0) },
+  mimic: { hunt: 5.0, chase: 3.9, drift: 2.2, sense: 6, senseStill: 3.6, hearPing: 150, hearBump: 30, hearEngine: 13, loudV: 2.4, n: 1, segN: 11, scale: 1, mimic: true,
+    body: t => SNOUT(t, 0.8, 1.5, 0.2, 0.15, 0.8) },
 };
 let BTK = 'normal', BT = BTS.normal;
-const segR = j => (1.5 * (1 - j / BT.segN) + 0.35) * BT.scale * (BT.thick || 1);
-// what sets one temper apart on the scope: the points its head and length throw back besides the body.
-// normal: the plain tapering length. fast: thin, a blade of a head. keen: long feelers out ahead.
-// pair: legs down both sides, working. still: short and broad, a wide open jaw, and a lure hung out in front.
-// guard: plates standing off its back and flanks. mimic: a head the shape of our own craft
-function parts(b) {
-  const out = [], sc = BT.scale, sg = b.seg;
-  const dir = j => {   // which way segment j faces: toward the one ahead of it (the head: away from the second)
-    const a = sg[Math.max(0, j - 1)], c = sg[Math.max(1, j)];
-    let ux = a.x - c.x, uy = a.y - c.y, l = Math.hypot(ux, uy);
-    if (l < 0.05) { ux = b.vx; uy = b.vy; l = Math.hypot(ux, uy); }
-    if (l < 0.05) { ux = 0; uy = 1; l = 1; }
-    return [ux / l, uy / l];
+const segR = j => BT.body(j / (BT.segN - 1)) * BT.scale;
+// what a ping draws of it: a mass, not a line. Both flanks, the one facing the ping bright and the far one faint, so
+// it has a width; and one large thing that sets its temper apart, readable from one ping.
+// normal: the plain eel, the one to measure the others by. fast: a short thick fore body and a whip twice as long,
+// which swings wide behind it on a turn. keen: long feelers out ahead. pair: a fin down its belly, rippling.
+// still: short and broad, a wide open jaw, a lure hung out in front. guard: big, with four or five overlapping plates
+// down its back, a saw-toothed edge. mimic: a head the shape of our own craft's echo, and the body behind it barely there.
+// Each point: [x, y, nx, ny, w, hd, st]: where, which way that bit of it faces (0, 0: every way, like a thin feeler),
+// how strongly it answers, whether it is the front end (the ping before still shows that), and whether it holds still
+function shape(b) {
+  const sg = b.seg, n = sg.length, sc = BT.scale, out = [];
+  const T = sg.map((s, j) => {   // which way the body runs at each joint, toward the head
+    const a = sg[Math.max(0, j - 1)], c = sg[Math.min(n - 1, j + 1)];
+    let x = a.x - c.x, y = a.y - c.y, l = Math.hypot(x, y);
+    if (l < 1e-3) { x = b.vx; y = b.vy; l = Math.hypot(x, y); }
+    if (l < 1e-3) { x = 0; y = 1; l = 1; }
+    return [x / l, y / l];
+  });
+  const cum = [0];
+  for (let j = 1; j < n; j++) cum.push(cum[j - 1] + Math.hypot(sg[j].x - sg[j - 1].x, sg[j].y - sg[j - 1].y));
+  const L = Math.max(cum[n - 1], 0.5);
+  const at = s => {
+    let j = 0; while (j < n - 2 && cum[j + 1] < s) j++;
+    const f = Math.max(0, Math.min(1, (s - cum[j]) / (cum[j + 1] - cum[j] || 1e-3)));
+    let tx = lerp(T[j][0], T[j + 1][0], f), ty = lerp(T[j][1], T[j + 1][1], f), l = Math.hypot(tx, ty) || 1;
+    return [lerp(sg[j].x, sg[j + 1].x, f), lerp(sg[j].y, sg[j + 1].y, f), tx / l, ty / l];
   };
-  const put = (s, d, u, v) => out.push([s.x + (d[0] * u - d[1] * v) * sc, s.y + (d[1] * u + d[0] * v) * sc]);
-  const h = sg[0], d0 = dir(0);
-  if (BTK === 'fast') {
-    for (const sd of [-1, 1]) for (let i = 0; i <= 7; i++) { const t = i / 7; put(h, d0, 3.4 - 5.6 * t, sd * 2.7 * t); }   // a swept blade
-    const tl = sg[sg.length - 1], dt = dir(sg.length - 1);
-    for (const sd of [-1, 1]) for (let i = 1; i <= 4; i++) put(tl, dt, -i * 0.9, sd * i * 0.55);   // and a forked tail
+  // its back is the flank facing up; held until it has clearly turned over, so plates and fin do not flicker across
+  if (T[0][0] < -0.3) b.up = 1; else if (T[0][0] > 0.3) b.up = -1; else b.up = b.up || 1;
+  const R = t => BT.body(t) * sc, faint = BT.mimic ? 0.22 : 1;
+  const P = (x, y, nx, ny, w, hd, st) => out.push([x, y, nx, ny, w, hd, st]);
+  const plates = BTK === 'guard' ? 5 : 0, p0 = 0.1, p1 = 0.88, pl = (p1 - p0) / (plates || 1);
+  for (let s = BT.mimic ? 1.6 : 0; s <= L + 1e-6; s += 0.45) {
+    const t = s / L, [x0, y0, tx, ty] = at(s), lx = -ty, ly = tx, fade = (1 - 0.35 * t) * faint, hd = t < 0.12;
+    const r = R(t) * (1 + 0.09 * Math.sin(s * 2.3 + 1.7) * Math.min(1, t * 6));   // not smooth: lumps along its length
+    if (r < 0.4) {   // a thin length: one line, swinging as it trails
+      const sw = BTK === 'fast' ? 0.9 * sc * Math.sin(S.t * 5 - s * 0.7) * sstep(0.38, 1, t) : 0;
+      P(x0 + lx * sw, y0 + ly * sw, 0, 0, 0.8 * fade, hd); continue;
+    }
+    const x = x0, y = y0;
+    for (const sd of [-1, 1]) {
+      let o = r;
+      if (plates && sd === b.up && t > p0 && t < p1) o = r + sc * (0.25 + 1.25 * Math.sin((((t - p0) / pl) % 1) * Math.PI / 2) ** 0.6);   // the back: plates, each rising to its rear edge
+      if (BTK === 'pair' && sd === -b.up && t > 0.1 && t < 0.98) {   // the belly: the body's own edge, and the fin's rippling one
+        P(x + lx * r * sd, y + ly * r * sd, lx * sd, ly * sd, 0.35 * fade, hd);
+        const env = Math.sin(Math.PI * (t - 0.1) / 0.88) ** 0.6;
+        o = r + sc * env * (0.5 + 2.0 * (0.5 + 0.5 * Math.sin(S.t * 3.2 - t * 15)));
+      }
+      if (BT.mimic && sd !== 1) continue;
+      const thin = o > r + 0.1;   // a fin's edge, a plate's: thin and hard, it answers whichever way it faces
+      P(x + lx * o * sd, y + ly * o * sd, thin ? 0 : lx * sd, thin ? 0 : ly * sd, fade, hd);
+    }
+  }
+  for (let i = 1; plates && i < plates; i++) {   // the rear edge of each plate, dropping back to the body: the saw's teeth
+    const t = p0 + pl * i, [x, y, tx, ty] = at(t * L), r = R(t), sd = b.up;
+    for (let q = 0; q <= 3; q++) { const o = r + sc * (0.25 + 1.25 * q / 3); P(x - ty * o * sd, y + tx * o * sd, 0, 0, 1, false); }
+  }
+  const [hx, hy, fx, fy] = at(0), r0 = R(0);
+  const put = (u, v, w, hd, st) => P(hx + (fx * u - fy * v) * sc, hy + (fy * u + fx * v) * sc, 0, 0, w, hd, st);
+  const nc = Math.max(2, Math.round(Math.PI * r0 / 0.45));
+  if (!BT.mimic) for (let i = 1; i < nc; i++) {   // the snout, round
+    const a = -Math.PI / 2 + i / nc * Math.PI, nx = fx * Math.cos(a) - fy * Math.sin(a), ny = fy * Math.cos(a) + fx * Math.sin(a);
+    P(hx + nx * r0, hy + ny * r0, nx, ny, 1, true);
+  }
+  if (BTK === 'fast') {   // barbs swept back from its widest, an arrowhead
+    const t = 0.2, [x, y, tx, ty] = at(t * L), r = R(t);
+    for (const sd of [-1, 1]) for (let i = 0; i <= 6; i++) {
+      const l = i * 0.45 * sc, a = 0.55, ux = -tx * Math.cos(a) + -ty * sd * Math.sin(a), uy = -ty * Math.cos(a) + tx * sd * Math.sin(a);
+      P(x - ty * r * sd + ux * l, y + tx * r * sd + uy * l, 0, 0, 0.9, false);
+    }
   } else if (BTK === 'keen') {
     [[1.4, 0.5, 0.25], [1.0, 1.1, 0.75]].forEach(([u0, v0, a0], m) => {
       for (const sd of [-1, 1]) {
         let u = u0, v = sd * v0;
-        for (let i = 1; i <= 6; i++) {
-          const t = i / 6, a = sd * (a0 + 0.45 * t) + Math.sin(S.t * 1.1 + m * 1.7 + sd + t * 2.2) * 0.22;
-          u += Math.cos(a) * 1.0; v += Math.sin(a) * 1.0; put(h, d0, u, v);
+        for (let i = 1; i <= 14; i++) {
+          const t = i / 14, a = sd * (a0 + 0.45 * t) + Math.sin(S.t * 1.1 + m * 1.7 + sd + t * 2.2) * 0.22;
+          u += Math.cos(a) * 0.55; v += Math.sin(a) * 0.55; put(u, v, 0.9, false);
         }
       }
     });
-  } else if (BTK === 'pair') {
-    for (let j = 1; j < sg.length - 1; j++) {
-      const dj = dir(j), r = segR(j) / sc;
-      for (const sd of [-1, 1]) {
-        const a = sd * (1.25 + Math.sin(S.t * 9 + j * 1.3 + (sd > 0 ? Math.PI : 0)) * 0.35);   // swept back, stepping
-        for (let i = 1; i <= 4; i++) { const l = r + i * 0.85; put(sg[j], dj, Math.cos(a) * l - 0.3 * i, Math.sin(a) * l); }
-      }
-    }
   } else if (BTK === 'still') {
     const gap = 1.3;
-    for (const sd of [-1, 1]) for (let i = 0; i <= 9; i++) { const t = i / 9; put(h, d0, -0.8 + 4.4 * t, sd * (3.2 * (1 - t) + gap * t + 1.0 * Math.sin(Math.PI * t))); }
+    for (const sd of [-1, 1]) for (let i = 0; i <= 16; i++) { const t = i / 16; put(-0.8 + 4.4 * t, sd * (3.2 * (1 - t) + gap * t + 1.0 * Math.sin(Math.PI * t)), 1, false); }
     const sw = Math.sin(S.t * 0.8) * 0.5;
-    for (let i = 1; i <= 5; i++) { const t = i / 5; put(h, d0, 0.4 + 5.4 * t, sw * t * t - 1.4 * Math.sin(Math.PI * t * 0.8)); }   // the stalk, and the lure at its end
-  } else if (BTK === 'guard') {
-    for (let j = 1; j < sg.length - 1; j += 2) {
-      const dj = dir(j), r = segR(j) / sc;
-      for (const sd of [-1, 1]) { put(sg[j], dj, 0.5, sd * (r + 1.5)); put(sg[j], dj, -0.4, sd * (r + 0.9)); put(sg[j], dj, 1.1, sd * (r + 0.7)); }
-    }
-    for (let i = 0; i <= 6; i++) { const a = -1.1 + i / 6 * 2.2; put(h, d0, 1.2 + Math.cos(a) * 1.6, Math.sin(a) * 2.6); }   // a broad, blunt head
-  } else if (BTK === 'mimic') {
-    const P = [[2.4, 0], [0, 1.5], [-2.4, 0], [0, -1.5], [2.4, 0]];
-    for (let e = 0; e < 4; e++) for (let i = 0; i < 3; i++) { const t = i / 3; put(h, d0, 0.9 + lerp(P[e][0], P[e + 1][0], t), lerp(P[e][1], P[e + 1][1], t)); }
+    for (let i = 1; i <= 10; i++) { const t = i / 10; put(0.4 + 5.4 * t, sw * t * t - 1.4 * Math.sin(Math.PI * t * 0.8), 0.75, false); }   // the stalk
+    for (const q of [-0.12, 0.12]) put(5.9 + q, sw - 1.4 * Math.sin(Math.PI * 0.8), 1, false, true);   // and the lure at its end, one steady light
+  } else if (BT.mimic) {   // our own echo's shape, upright and steady, the way a craft lies in the water
+    const D = [[1.8, 0], [0, 1.2], [-1.8, 0], [0, -1.2], [1.8, 0]];
+    for (let e = 0; e < 4; e++) for (let i = 0; i < 4; i++) P(hx + lerp(D[e][0], D[e + 1][0], i / 4), hy + lerp(D[e][1], D[e + 1][1], i / 4), 0, 0, 0.9, true, true);
   }
   return out;
 }
@@ -1724,16 +1770,11 @@ function update(dt) {
       return w >= 0 && w < dn ? null : a;
     };
     let hit = false;
-    for (const b of beasts) b.seg.forEach((s, j) => {
-      const r = segR(j), a = reach(s.x, s.y, r);
-      if (a === null) return;
-      const fr = j < 3, nq = fr ? 2 : 0;   // the front end strong, the length behind it one faint dot a segment
-      for (let q = -nq; q <= nq; q++) { const aa = a + Math.PI + q * 0.42; becho.push({ x: s.x + Math.cos(aa) * r, y: s.y + Math.sin(aa) * r, t: S.t, k: 'b', pid: p.id, bd: !fr }); }
+    for (const b of beasts) for (const [x, y, nx, ny, w, hd, st] of shape(b)) {
+      if (reach(x, y, 0.15) === null) continue;
+      const dx = x - p.x, dy = y - p.y, c = -(nx * dx + ny * dy) / (Math.hypot(dx, dy) || 1);   // facing the ping, it answers; the far flank, faintly
+      becho.push({ x, y, t: S.t, k: 'b', pid: p.id, bd: !hd, w: w * (nx || ny ? (c > 0 ? 0.55 + 0.45 * c : 0.22) : 1), st });
       hit = true;
-    });
-    for (const b of beasts) for (const [x, y] of parts(b)) {   // feelers, legs, jaw, blade: one point each, this ping only
-      if (reach(x, y, 0.3) === null) continue;
-      becho.push({ x, y, t: S.t, k: 'b', pid: p.id, ap: true }); hit = true;
     }
     if (hit && !p.heardBeast) { p.heardBeast = true; sfx.becho(0); }
     for (const c of things) if (c.kind === 'ghost' && !c.gone) {   // our own shape, small; a ping puts it out
@@ -1793,7 +1834,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b19';
+const BUILD = 'b20';
 const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -1868,9 +1909,9 @@ function draw() {
     let b, s, j;
     if (e.pid) {   // a creature's return: this ping's bright (and restless if it is the thing), the ping before's dim and still
       const now = S.pn === e.pid, life = Math.min(1, (C.hold + C.fade - age) / C.fade);
-      if (!now && (e.bd || e.ap)) continue;   // of the ping before, only where its front end was
-      b = (now ? 0.7 + 0.3 * Math.exp(-age / 0.5) : 0.48) * life * (e.bd ? 0.5 : e.ap ? 0.8 : 1);
-      s = dot * (e.k === 'g' ? (now ? 1.5 : 1.15) : e.ap ? 1.45 : (now ? 1.9 : 1.35)); j = now && e.k === 'b' ? 2 * k : 0;
+      if (!now && e.bd) continue;   // of the ping before, only where its front end was
+      b = (now ? 0.7 + 0.3 * Math.exp(-age / 0.5) : 0.48) * life * (e.k === 'g' ? (e.bd ? 0.5 : 1) : e.w);
+      s = dot * (e.k === 'g' ? (now ? 1.5 : 1.15) : e.st ? 1.15 : (now ? 1.5 : 1.2)); j = now && e.k === 'b' && !e.st ? 2 * k : 0;
     }
     else if (e.k === 'g') { b = Math.exp(-age / 1.6); s = dot * 1.5; j = 0; }        // big and calm
     else if (e.k === 'u') { b = 0.8 * Math.exp(-age / 1.1); s = dot; j = 0; }  // bubbles
