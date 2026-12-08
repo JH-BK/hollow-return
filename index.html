@@ -41,7 +41,7 @@ const C = {
   ps: 42, range: 46, cd: 1.4, rays: 600, fade: 1.8, hold: 7, nzFar: 45,
   hearPing: 150, hearBump: 30, callSpeed: 55,
   hunt: 5.0, chase: 3.9, drift: 2.2, roam: 1.0, search: 2.0, rockK: 0.5,
-  sense: 6, senseStill: 3.6, eng: 26, engMin: 0.9, catchR: 2.0, searchT: 7, leash: 140, segN: 11, segGap: 1.25, jumpMin: 60,
+  sense: 6, senseStill: 3.6, coil: 1.0, coilCD: 6, nearR: 20, eng: 26, engMin: 0.9, catchR: 2.0, searchT: 7, leash: 140, segN: 11, segGap: 1.25, jumpMin: 60,
 };
 
 /* ---------- noise and the trench ---------- */
@@ -590,7 +590,7 @@ function placeThing(kind, y0, spread = 30, prev = null, tb = null) {
       if (!settle(c, 25)) continue;
     }
     if (!fits(c, K.base ? 0 : K.clr, prev)) continue;
-    if (prev) { c.prev = prev.n; c.pT = S.t + 4 + crng() * 6; }
+    if (prev) { c.prev = prev.n; c.pT = S.t + 4 + crng() * 6; c.past = prev; }
     things.push(c); return true;
   }
   return false;
@@ -733,6 +733,8 @@ function surf(c) {   // the patches, once, in the thing's own frame so that it c
 }
 function identify(c) {
   c.id = ++ids; c.lab = S.t; log.push(thingName(c)); sfx.chime();
+  if (KIND[c.kind] && !KNOWN.has(c.kind)) { KNOWN.add(c.kind); try { localStorage.setItem('simhae-known', JSON.stringify([...KNOWN])); } catch (e) {} }
+  if (c.past && !c.past.kn) { c.past.kn = 1; try { localStorage.setItem('simhae-past', JSON.stringify(past)); } catch (e) {} }   // and what is left of an earlier dive, once found, stays found
   if (c.mob) S.fid = (S.fid || 0) + 1;   // the small ones are logged, but knowing them brings nothing on
   if (c.kind === 'sos' && EV.sos) EV.sos.done = true;
 }
@@ -1225,6 +1227,9 @@ const CN = tr({ fork: ['갈래 해구', 'forked trench'], rooms: ['큰 방', 'gr
   fast: ['빠른 것', 'the quick one'], keen: ['귀 밝은 것', 'the keen-eared one'], pair: ['두 마리', 'the pair'], still: ['숨죽인 것', 'the still one'], guard: ['지키는 것', 'the warden'], mimic: ['흉내 내는 것', 'the mimic'],
   cur: ['해류', 'current'], rock: ['낙석', 'rockfall'], sos: ['구조 신호', 'distress signal'], fake: ['가짜 신호', 'false signal'] });
 let seen = new Set();
+// the kinds ever identified, on any dive: heard again, on the ring, they go by their name (see earName)
+let KNOWN = new Set();
+try { KNOWN = new Set(JSON.parse(localStorage.getItem('simhae-known') || '[]')); } catch (e) {}
 try { seen = new Set(JSON.parse(localStorage.getItem('simhae-seen') || '[]')); } catch (e) {}
 // what has been met, ever, of all there is, by kind (n / m on the main screen). The first dive's plain shaft, bare
 // rock and plain one are where everything starts, so they are not counted; the secrets come last
@@ -1751,10 +1756,13 @@ function passBy(s) {
 const EB = 48, ER = 9, ear = new Float32Array(EB), hist = [];
 for (let i = 0; i < ER; i++) hist.push(new Float32Array(EB));
 let earQ = [], histT = 0;
-// who made each sound on the ring: its name once it is identified, '??' till then (and always, for the thing). One to a
-// source, where it is heard from (the mean of what came in lately), fading with its arcs
+// who made each sound on the ring: its name once it is identified, '??' till then (and always, for the thing). A kind
+// identified on any dive goes by its name from the first sound, except what calls (the wreck, the craft to tow, a box:
+// which of two signals is real stays to be found) and what is left of an earlier dive (named by its dive once found).
+// One to a source, where it is heard from (the mean of what came in lately), fading with its arcs
 const EARL = new Map();
-const earName = s => s.heardAs || (s.id && KIND[s.kind] ? thingName(s) : '??');
+const CALLS = new Set(['wreck', 'tow', 'cache', 'ghost']);
+const earName = s => s.heardAs || ((s.id || s.past && s.past.kn) && KIND[s.kind] ? thingName(s) : KIND[s.kind] && s.prev == null && !CALLS.has(s.kind) && KNOWN.has(s.kind) ? KIND[s.kind].name : '??');
 function earAdd(x, y, lv, range, scale, src) {
   const dx = x - sub.x, dy = y - sub.y, d = Math.hypot(dx, dy), f = 1 - d / range;
   if (f <= 0 || d < 0.5) return;
@@ -2004,7 +2012,13 @@ function stepBeast(b, dt) {
   const eH = !b.watch && dS < S.eng * T.engK && !(G && dL > G.R);
   if (T.freeze && ((!S.seal && spS > 0.8 && dS < T.sense && los(h.x, h.y, sub.x, sub.y)) || eH)) b.wake = Math.max(b.wake || 0, S.t + 1.2);   // it feels a moving craft close by
   const awake = !T.freeze || S.t < (b.wake || 0);
-  if (awake && !S.seal && dS < (S.lis > 0.6 ? T.senseStill : T.sense) && los(h.x, h.y, sub.x, sub.y) && !(G && dL > G.R + 6)) { if (b.mode !== 'chase') b.wh = (b.why || '') + '>' + b.mode; b.mode = 'chase'; b.tm = 2.5; b.homing = false; b.post = null; b.why = 'see'; }
+  if (awake && !S.seal && dS < (S.lis > 0.6 ? T.senseStill : T.sense) && los(h.x, h.y, sub.x, sub.y) && !(G && dL > G.R + 6)) {
+    if (b.mode !== 'chase') {
+      b.wh = (b.why || '') + '>' + b.mode;
+      // seeing the craft, it holds a moment, drawn up (C.coil s), and only then comes: time to turn away. Not again for C.coilCD s
+      if (S.t >= (b.coilCD || 0)) { b.coil = S.t + C.coil; b.coilCD = S.t + C.coilCD; }
+    }
+    b.mode = 'chase'; b.tm = 2.5; b.homing = false; b.post = null; b.why = 'see'; }
   // the one holding the way up: once the craft is past it and away, it comes after
   if (b.post && sub.y < b.post.y - 20) { b.post = null; b.mode = 'drift'; b.tx = sub.x; b.ty = sub.y; }
   // heard: before the task it casts about toward the sound; after, it comes for it (a little off, more so from far)
@@ -2017,7 +2031,8 @@ function stepBeast(b, dt) {
   }
   // gathered (see GATHER), the nearer it is
   const GK = GATHER[BTK], can = dS < GK.R1 && awake && !S.seal && !b.watch && !(S.t < (S.grace || 0) || (!S.got && S.hold > 0)) && los(h.x, h.y, sub.x, sub.y);
-  b.cw = (b.cw || 0) + ((can ? sstep(GK.R1, GK.R2, dS) : 0) - (b.cw || 0)) * (1 - Math.exp(-8 * dt));
+  const held = S.t < (b.coil || 0);
+  b.cw = (b.cw || 0) + ((held ? 1 : can ? sstep(GK.R1, GK.R2, dS) : 0) - (b.cw || 0)) * (1 - Math.exp(-8 * dt));
   // a guard that has followed to the edge of its ground turns back to the middle of it
   if (G && dL > G.R + 16 && b.mode !== 'roam' && !(b.mode === 'drift' && Math.hypot(b.tx - G.x, b.ty - G.y) < 3)) { b.mode = 'drift'; b.tx = G.x; b.ty = G.y; }
   let sp = C.roam, tx = b.tx, ty = b.ty;
@@ -2073,6 +2088,7 @@ function stepBeast(b, dt) {
   }
   if (open(h.x, h.y) < 0) sp *= C.rockK;
   if (!awake || S.t < (b.feed || 0)) sp = 0;
+  if (held) { sp = 0; b.vx *= Math.exp(-6 * dt); b.vy *= Math.exp(-6 * dt); }
   if (S.t < (S.grace || 0) || (!S.got && S.hold > 0)) sp = Math.min(sp, C.roam);   // while the box comes loose, and a moment after, it only stirs
   const dx = tx - h.x, dy = ty - h.y, dl = Math.hypot(dx, dy) || 1, k = 1 - Math.exp(-(T.turn || 2.2) * dt);
   b.vx += (dx / dl * sp - b.vx) * k; b.vy += (dy / dl * sp - b.vy) * k;
@@ -2396,6 +2412,18 @@ function update(dt) {
     for (const c of fauna) stepFauna(c, dt);
     fauna = fauna.filter(c => { const d = Math.hypot(c.x - sub.x, c.y - sub.y); return d < 150 && c.y > sub.y - 140 && !(c.leave && (d > C.range + 12 || d > 25 && S.t - c.seen > 8)); });
     for (const b of beasts) stepBeast(b, dt);
+    // near (C.nearR m) the thing gives itself away without a ping: a few faint dots where it is, now and then, more and
+    // brighter and oftener the nearer; drawn up, something of its shape as well. Through rock too: it is felt, not seen
+    for (const b of beasts) {
+      if (b.dorm || S.stage !== 'play') continue;
+      const h = b.seg[0], d = Math.hypot(h.x - sub.x, h.y - sub.y);
+      if (d > C.nearR || S.t < (b.nT || 0)) continue;
+      const f = 1 - d / C.nearR, lv = 0.6 + 0.4 * f;   // over the noise, which is loud by then
+      b.nT = S.t + (BT.freeze && S.t >= (b.wake || 0) ? 1.5 : 1.0 - 0.55 * f);   // the still one, waiting: with its slow heart
+      becho.push({ x: h.x, y: h.y, t: S.t, k: 'n', lv });
+      for (let i = Math.round(1 + 3 * f); i > 0; i--) { const q = b.seg[1 + Math.floor(Math.random() * (b.seg.length - 1))]; becho.push({ x: q.x, y: q.y, t: S.t, k: 'n', lv: lv * 0.7 }); }
+      if ((b.cw || 0) > 0.3) for (const [x, y] of parts(b)) if (Math.random() < 0.3) becho.push({ x, y, t: S.t, k: 'n', lv: lv * 0.8 });
+    }
     stepGhosts(dt);
     clouds = clouds.filter(c => S.t - c.t < 10);
     S.maxD = Math.max(S.maxD, sub.y);
@@ -2502,7 +2530,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b45';
+const BUILD = 'b46';
 const report = m => { if (errBox.textContent) return; errBox.textContent = say('오류', 'error') + ' (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -2611,6 +2639,7 @@ function draw() {
     else if (e.k === 'g') { b = Math.exp(-age / 1.6); s = dot * 1.5; j = 0; }        // big and calm
     else if (e.k === 'u') { b = 0.8 * Math.exp(-age / 1.1); s = dot; j = 0; }  // bubbles
     else if (e.k === 'c') { b = 0.75 * Math.exp(-age / 1.3); s = dot * 1.1; j = 0; }  // the one like us: small and steady
+    else if (e.k === 'n') { b = e.lv * Math.exp(-age / 0.6); s = dot * 1.7; j = 1.2 * k; }   // the thing, near, unpinged: faint
     else { b = Math.exp(-age / 0.9); s = dot * 1.9; j = 2 * k; }                // restless
     g.fillStyle = `rgba(${INK},${b})`;
     g.fillRect(px - s / 2 + (Math.random() - 0.5) * j, py - s / 2 + (Math.random() - 0.5) * j, s, s);
@@ -3407,11 +3436,17 @@ const sfx = (() => {
         env(o, t + dt, 0.01, 0.22 * v * k, 0.22, [Mo]); o.start(t + dt); o.stop(t + dt + 0.3);
       });
     },
-    // the engine, flat out or creeping: a soft hollow knock with each ring
+    // the engine, flat out or creeping: a soft hollow knock with each ring. The deep part is felt more than heard (a
+    // phone's speaker gives out nothing that low), so the hull it knocks on rings too, a tok and the tick of it, which
+    // any speaker gives out: some ten times louder there than the deep part alone, the more the faster
     tunk(f) {
       if (!A || f <= 0) return; const t = A.currentTime, o = A.createOscillator(), lp = filt('lowpass', 240 + 260 * f);
       o.type = 'triangle'; o.frequency.setValueAtTime(96, t); o.frequency.exponentialRampToValueAtTime(58, t + 0.12);
       o.connect(lp); env(lp, t, 0.004, 0.035 + 0.075 * f, 0.16, [Mo]); o.start(t); o.stop(t + 0.22);
+      const h = A.createOscillator(), hl = filt('lowpass', 1100);
+      h.type = 'triangle'; h.frequency.setValueAtTime(440, t); h.frequency.exponentialRampToValueAtTime(300, t + 0.07);
+      h.connect(hl); env(hl, t, 0.003, 0.04 + 0.13 * f, 0.09, [Mo]); h.start(t); h.stop(t + 0.14);
+      const c = src(white), cb = filt('bandpass', 1500, 2.5); c.connect(cb); env(cb, t, 0.002, 0.02 + 0.07 * f, 0.03, [Mo]); c.start(t); c.stop(t + 0.06);
     },
     // the still one's heart while it waits: one slow deep beat with a soft knock in it
     throb(d, p = 0) {
