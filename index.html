@@ -437,6 +437,9 @@ const KIND = {
   frame: { name: '구조물', en: 'structure', r: 5, clr: 5.2, base: 2.95 },
   ring: { name: '고리', en: 'ring', r: 4.4, clr: 4.6, base: 4.2 },
   cable: { name: '케이블', en: 'cable', r: 10, clr: 1.2 },
+  drip: { name: '종유석', en: 'stalactite', r: 2.4, clr: 0 },
+  stone: { name: '바위', en: 'boulder', r: 1.4, clr: 0 },
+  weight: { name: '추', en: 'weight', r: 1.0, clr: 0 },
   claw: { name: '긁힌 자국', en: 'claw marks', r: 5, clr: 0 },
   wreck: { name: '탐사정 잔해', en: 'probe wreck', r: 4.2, clr: 1.4, base: 2.6, wall: true },
   giant: { name: '대형 생물', en: 'large creature', r: 5, clr: 0 },
@@ -463,14 +466,14 @@ const KIND = {
 for (const k in KIND) { const v = KIND[k], ko = v.name; Object.defineProperty(v, 'name', { get: () => say(ko, v.en) }); }
 // what each ground has to show, shallow, middle and deep
 const SETS = {
-  rock: [['pillars', 'vent', 'cable'], ['pillars', 'frame', 'ring', 'cable', 'column'], ['frame', 'ring', 'column', 'steps']],
+  rock: [['pillars', 'vent'], ['pillars', 'frame', 'ring', 'column'], ['frame', 'ring', 'column', 'steps']],
   vent: [['vent', 'chimney', 'vent'], ['chimney', 'vent', 'frame', 'pillars', 'eggs'], ['chimney', 'ring', 'frame', 'vent', 'eggs']],
-  silt: [['claw', 'pillars', 'ring'], ['claw', 'frame', 'ring', 'cable', 'skull'], ['claw', 'skull', 'frame', 'spine']],
-  basalt: [['pillars', 'column', 'cable'], ['column', 'steps', 'pillars', 'ring'], ['steps', 'column', 'pillars', 'frame']],
-  bone: [['spine', 'skull', 'claw'], ['spine', 'skull', 'eggs', 'cable'], ['skull', 'spine', 'claw', 'eggs']],
-  seep: [['seep', 'pillars', 'seep'], ['seep', 'frame', 'seep', 'ring', 'cable'], ['seep', 'pillars', 'seep', 'frame']],
-  scrap: [['scrap', 'cable', 'scrap'], ['scrap', 'frame', 'scrap', 'ring', 'cable'], ['scrap', 'cable', 'scrap', 'frame', 'ring']],
-  stalks: [['stalk', 'pillars', 'stalk'], ['stalk', 'eggs', 'stalk', 'cable'], ['stalk', 'frame', 'stalk', 'eggs']],
+  silt: [['claw', 'pillars', 'ring'], ['claw', 'frame', 'ring', 'skull'], ['claw', 'skull', 'frame', 'spine']],
+  basalt: [['pillars', 'column'], ['column', 'steps', 'pillars', 'ring'], ['steps', 'column', 'pillars', 'frame']],
+  bone: [['spine', 'skull', 'claw'], ['spine', 'skull', 'eggs'], ['skull', 'spine', 'claw', 'eggs']],
+  seep: [['seep', 'pillars', 'seep'], ['seep', 'frame', 'seep', 'ring'], ['seep', 'pillars', 'seep', 'frame']],
+  scrap: [['scrap', 'scrap'], ['scrap', 'frame', 'scrap', 'ring'], ['scrap', 'scrap', 'frame', 'ring']],
+  stalks: [['stalk', 'pillars', 'stalk'], ['stalk', 'eggs', 'stalk'], ['stalk', 'frame', 'stalk', 'eggs']],
 };
 // what goes there instead when none of those finds room (a vent, or claw marks, will fit almost anywhere)
 const FALLB = { rock: 'vent', vent: 'vent', silt: 'claw', basalt: 'pillars', bone: 'claw', seep: 'seep', scrap: 'scrap', stalks: 'stalk' };
@@ -518,10 +521,17 @@ function sdThing(c, x, y) {
       if (Math.abs(a) >= 0.42) return Math.abs(Math.hypot(lx, ly) - 3.8) - 0.4;
       return Math.hypot(lx - 3.8 * Math.cos(0.42), Math.abs(ly) - 3.8 * Math.sin(0.42)) - 0.4;
     }
-    case 'cable': {   // from the rock above, down to a weight that hangs clear
+    case 'cable': {   // from the rock above, down to a weight that hangs clear; once the weight is off, the line alone
+      if (c.cut) { const t = Math.max(-c.L / 2, Math.min(c.L / 2 - 2.2, dy)); return Math.hypot(dx, dy - t) - 0.32; }
       const t = Math.max(-c.L / 2, Math.min(c.L / 2 - 1.6, dy));
       return Math.min(Math.hypot(dx, dy - t) - 0.32, Math.max(Math.abs(dx) - 0.9, Math.abs(dy - c.L / 2 + 0.8) - 0.8));
     }
+    case 'drip': {   // a cone from the rock above, point down; come down, a broken stub
+      const L = c.brk ? 1.9 : 3.8, t = Math.max(0, Math.min(1, (ly + L / 2) / L)), hw = c.brk ? 0.35 + 0.4 * (1 - t) : 0.08 + 0.72 * (1 - t) ** 1.3;
+      return Math.max(Math.abs(lx) - hw, Math.abs(ly) - L / 2) * 0.8;
+    }
+    case 'stone': return Math.hypot(lx, ly) - (c.r + 0.12 * Math.sin(5 * Math.atan2(ly, lx) + c.ph));
+    case 'weight': return Math.max(Math.abs(lx) - 0.9, Math.abs(ly) - 0.8);
     case 'wreck': return sdWreck(c.mir ? -lx : lx, ly, c.wv);
     case 'cache': return Math.max(Math.abs(lx), Math.abs(ly)) - 0.9;
     case 'seep': return Math.max((Math.hypot(lx / 2.6, (ly - 0.7) / 1.5) - 1) * 1.3, 0.75 - Math.hypot(lx, ly + 0.95));   // a low mound, a mouth in its top
@@ -718,6 +728,154 @@ function scratch(x, y, sd) {
   if (!fits(c, 0, null)) return false;
   things.push(c); return true;
 }
+// THE LOOSE ONES: a stalactite, a weight on a cable, a boulder lodged on a slope. Touched by the hull, it comes away,
+// falls or rolls, and where it comes to rest it makes a sound as loud as a ping (law 1: the thing goes there, as to a
+// ping). Once only. LOOSE.n of them a dive, off the way down at about even depths, whichever of the three finds room
+const LOOSE = { off: 22, n: 4, g: 5, vmax: 8, dripT: 0.8, snapT: 0.3, touch: 0.35, push: 1.2, minRoll: 12 };
+function tgrad(x, y) { const h = 0.15; return [(terrain(x + h, y) - terrain(x - h, y)) / (2 * h), (terrain(x, y + h) - terrain(x, y - h)) / (2 * h)]; }
+function placeLoose() {
+  const y0 = 50, y1 = SRC_Y - 30, V = ['stone', 'drip', 'cable'], o = (crng() * 3) | 0;
+  let n = 0;
+  for (let i = 0; i < LOOSE.n; i++) {
+    const a = y0 + (y1 - y0) * i / LOOSE.n, b = y0 + (y1 - y0) * (i + 1) / LOOSE.n;
+    for (let j = 0; j < 3; j++) if (looseAt(V[(o + i + j) % 3], a, b)) { n++; break; }
+  }
+  for (let k = 0; n < LOOSE.n && k < 12; k++) if (looseAt(V[(o + k) % 3], y0, y1)) n++;   // a stretch with no room for one: anywhere else
+}
+function looseAt(v, a, b) {
+  for (let k = 0; k < 140; k++) {
+    const y = a + crng() * (b - a), side = crng() < 0.5 ? -1 : 1, x = axis(y) + side * (3 + crng() * Math.min(halfW(y, side) + 6, LOOSE.off));
+    if (terrain(x, y) < 2.5) continue;
+    const c = v === 'drip' ? dripAt(x, y) : v === 'cable' ? cableAt(x, y) : stoneAt(x, y);
+    if (c) { c.loose = v; c.st = 'set'; things.push(c); return true; }
+  }
+  return false;
+}
+// down from (x, y) to the rock below, at most m metres: where it is, or null
+function floorBelow(x, y, m) { let f = y; while (f < y + m && terrain(x, f) > 0) f += 0.5; return terrain(x, f) > 0 ? null : f; }
+// a stalactite: from a ceiling (rock overhead on both sides, not the edge of a wall) 4 to 14 m above, hanging clear,
+// and a fall of 12 m or more below it
+function dripAt(x, y) {
+  let top = y;
+  while (top > y - 14 && terrain(x, top) > 0) top -= 0.5;
+  if (terrain(x, top) > 0 || y - top < 4) return null;
+  if (terrain(x - 1.6, top + 0.2) > 0.4 || terrain(x + 1.6, top + 0.2) > 0.4) return null;
+  for (let q = top + 0.6; q < top + 3.6; q += 0.5) if (terrain(x - 1.3, q) < 0.4 || terrain(x + 1.3, q) < 0.4) return null;
+  const fl = floorBelow(x, top + 3.6, 140);
+  if (fl == null || fl - top < 12) return null;
+  const c = mkThing('drip', x, top + 1.6, 0);   // its root a little into the rock, its point 3.5 m down
+  return fits(c, 0, null) ? c : null;
+}
+// a weight on a cable: from rock 8 to 40 m overhead, hanging clear, and 8 m or more of open water under the weight
+function cableAt(x, y) {
+  if (terrain(x, y) < 3) return null;
+  let top = y;
+  while (top > y - 40 && terrain(x, top) > 0) top -= 1;
+  if (terrain(x, top) > 0 || top < 6 || y - top < 8) return null;
+  for (let q = top + 2; q < y + 1; q += 1.5) if (terrain(x - 1.2, q) < 0.5 || terrain(x + 1.2, q) < 0.5) return null;
+  const fl = floorBelow(x, y + 1, 140);
+  if (fl == null || fl - y < 8) return null;
+  const c = mkThing('cable', x, (top + y) / 2, 0);
+  c.L = y - top + 1; c.r = c.L / 2 + 1;
+  return fits(c, 0, null) ? c : null;
+}
+// a boulder: on a sloping floor below (x, y), set down on it, and only where, given a push, it would roll 12 m or more
+function stoneAt(x, y) {
+  const fl = floorBelow(x, y, 12);
+  if (fl == null) return null;
+  const [gx, gy] = tgrad(x, fl - 0.4), gl = Math.hypot(gx, gy) || 1, nx = gx / gl, ny = gy / gl;   // out of the rock
+  if (ny > -0.3 || Math.abs(nx) < 0.3) return null;
+  const c = mkThing('stone', x, fl - 0.4, 0);
+  for (let k = 0; k < 60 && terrain(c.x, c.y) < c.r + 0.05; k++) { c.x += nx * 0.1; c.y += ny * 0.1; }
+  const dn = ny * nx < 0 ? 1 : -1;   // along the slope, downhill
+  const e = rollOut(c, -ny * dn * LOOSE.push, nx * dn * LOOSE.push);
+  if (!e || Math.hypot(e.x - c.x, e.y - c.y) < LOOSE.minRoll) return null;
+  c.end = e;
+  return fits(c, 0, null) ? c : null;
+}
+// the boulder going: down, and off the rock along it, a little slower each time it touches; through four steps a frame
+function rollStep(c, dt) {
+  c.hit = 0;
+  for (let q = 0; q < 4; q++) {
+    const h = dt / 4;
+    c.vy += LOOSE.g * h; c.vx *= 1 - 0.15 * h; c.vy *= 1 - 0.15 * h;
+    c.x += c.vx * h; c.y += c.vy * h;
+    const d = terrain(c.x, c.y) - c.r;
+    if (d < 0) {
+      const [gx, gy] = tgrad(c.x, c.y), gl = Math.hypot(gx, gy) || 1, nx = gx / gl, ny = gy / gl;
+      c.x -= nx * d; c.y -= ny * d;
+      const vn = c.vx * nx + c.vy * ny;
+      if (vn < 0) { c.vx -= nx * vn * 1.15; c.vy -= ny * vn * 1.15; c.hit = Math.max(c.hit, -vn); }
+      c.vx *= 1 - 0.5 * h; c.vy *= 1 - 0.5 * h;
+    }
+    const sp = Math.hypot(c.vx, c.vy);
+    if (sp > LOOSE.vmax) { c.vx *= LOOSE.vmax / sp; c.vy *= LOOSE.vmax / sp; }
+  }
+  const sp = Math.hypot(c.vx, c.vy);
+  c.calm = sp < 0.3 ? (c.calm || 0) + dt : 0;
+  return c.calm > 0.6;
+}
+// where it would come to rest, pushed (vx, vy): null if it would not (14 s) or would end in rock
+function rollOut(c0, vx, vy) {
+  const c = { x: c0.x, y: c0.y, r: c0.r, vx, vy };
+  for (let t = 0; t < 14; t += 1 / 30) if (rollStep(c, 1 / 30)) return terrain(c.x, c.y) > c.r - 0.4 ? { x: c.x, y: c.y } : null;
+  return null;
+}
+function looseStep() {
+  const dt = S.dt;
+  for (let i = 0; i < things.length; i++) {
+    const c = things[i];
+    if (!c.loose || c.st === 'down') continue;
+    const dd = Math.hypot(c.x - sub.x, c.y - sub.y), pan = Math.max(-1, Math.min(1, (c.x - sub.x) / 40));
+    if (c.st === 'set') {
+      if (S.stage !== 'play' || dd > c.r + 4 || sdThing(c, sub.x, sub.y) > C.subR + LOOSE.touch) continue;
+      c.st = 'go'; c.t0 = S.t; c.vx = c.vy = 0;
+      if (c.loose === 'stone') { const ux = (c.x - sub.x) / (dd || 1), uy = (c.y - sub.y) / (dd || 1); c.vx = ux * LOOSE.push; c.vy = uy * LOOSE.push; }
+      sfx.crack(0, c.loose);
+      continue;
+    }
+    if (c.st === 'go') {
+      if (S.t - c.t0 < (c.loose === 'drip' ? LOOSE.dripT : c.loose === 'cable' ? LOOSE.snapT : 0)) continue;
+      if (c.loose === 'cable') {   // the weight comes off; the line stays
+        c.cut = true; c.sf = null; c.st = 'down';
+        const w = mkThing('weight', c.x, c.y + c.L / 2 - 0.8, 0);
+        w.loose = 'weight'; w.st = 'move'; w.vx = w.vy = 0; w.solid = false; things.push(w);
+        continue;
+      }
+      c.st = 'move'; c.solid = false;
+    }
+    if (c.st === 'move') {
+      let rest = null;
+      if (c.loose === 'stone') {
+        if (rollStep(c, dt) || S.t - c.t0 > 14) rest = [c.x, c.y + c.r];
+        else if (c.hit > 0.6 && S.t >= (c.kT || 0) && dd < 120) { c.kT = S.t + 0.3; sfx.knock(dd); }   // knocking its way down: only heard
+      } else {
+        const hb = c.loose === 'drip' ? 1.9 : 0.8;
+        c.vy = Math.min(LOOSE.vmax, (c.vy || 0) + LOOSE.g * dt); c.y += c.vy * dt;
+        if (terrain(c.x, c.y + hb) < 0) { for (let k = 0; k < 40 && terrain(c.x, c.y + hb) < 0; k++) c.y -= 0.1; rest = [c.x, c.y + hb]; }
+      }
+      if (dd < 45 && S.t >= (c.trT || 0)) {   // what it stirs up as it goes, seen without a ping
+        c.trT = S.t + 0.1;
+        for (let k = 0; k < 2; k++) becho.push({ x: c.x + (Math.random() - 0.5) * 2 * c.r, y: c.y + (Math.random() - 0.5) * 2 * c.r, t: S.t, k: 'u', vx: -(c.vx || 0) * 0.1, vy: -(c.vy || 0) * 0.1 });
+      }
+      if (rest) land(c, rest[0], rest[1]);
+    }
+  }
+}
+// come to rest: solid again where it lies (the stalactite broken, on its side), and the sound
+function land(c, x, y) {
+  c.st = 'down'; c.solid = true; c.vx = c.vy = 0; c.sf = null; c.cov = 0;
+  if (c.loose === 'drip') { c.brk = true; turn(c, (Math.random() < 0.5 ? -1 : 1) * (1.1 + Math.random() * 0.3)); c.y = y - 0.6; }
+  bang(x, y, c);
+}
+// as loud as a ping, from where it came to rest: heard by the thing (law 1), drawn as a sound's rings, in the ear
+function bang(x, y, c) {
+  hear(x, y, C.hearPing, true);
+  const d = Math.hypot(x - sub.x, y - sub.y);
+  if (d < BR + 80) rings.push({ x, y, t: S.t, off: 0, ph: Math.random() * TAU, loud: true });
+  earQ.push({ x, y, t: S.t, lv: 1.6, r: C.hearPing, s: c });
+  sfx.crash(d, Math.max(-1, Math.min(1, (x - sub.x) / 40)));
+}
 // a seep breathes out now and then: for SEEP.len s a column of bubbles goes up from its mouth (SEEP.col m), with a
 // roar. A ping does not see through the column
 const SEEP = { every: 9, more: 5, len: 3, col: 14, hide: 22 };
@@ -741,6 +899,12 @@ function ringScrap(c, pts, dm) {
   const a = Math.random() * TAU, L = 3 + Math.random() * 3, n = 4 + ((Math.random() * 3) | 0), ox = c.x + Math.cos(a) * (c.r + 1.5), oy = c.y + Math.sin(a) * (c.r + 1.5), ua = a + (Math.random() - 0.5) * 2;
   for (let j = 0; j < n; j++) { const x = ox + Math.cos(ua) * L * j / n, y = oy + Math.sin(ua) * L * j / n; if (open(x, y) > 0.3) becho.push({ x, y, t: t0 + 0.15 + j * 0.04, k: 'm' }); }
   if (S.t > (S.clangT || 0)) { S.clangT = S.t + 0.3; sfx.clang(dm, Math.max(-1, Math.min(1, (c.x - sub.x) / 30)), dm / C.ps); }
+}
+// a loose one, lit: its returns come back trembling a little, the way a stalk's do, and it creaks
+function creakLoose(c, pts, dm) {
+  const t0 = S.t + dm / C.ps;
+  for (let i = 0; i < pts.length; i += 3) { const w = S.t * 2.2 + c.ph + i; becho.push({ x: pts[i] + Math.sin(w) * 0.35, y: pts[i + 1], t: t0, k: 's', vx: Math.cos(w) * 0.25 }); }
+  if (S.t > (S.crkT || 0)) { S.crkT = S.t + 0.4; sfx.creak(dm, Math.max(-1, Math.min(1, (c.x - sub.x) / 30)), dm / C.ps); }
 }
 // the stalks sway: their returns come back trembling, and never quite where the rock-still ones are; the higher up the
 // stalk, the farther off. Like the thing's
@@ -2068,6 +2232,7 @@ function reset(sd, at, force) {
   setupEvents();
   sideThings();
   setupMission();
+  placeLoose();
   setupGuard();
   if (at && at.b) for (const [x, y] of at.b) beasts.push(newBeast(x, y));
 }
@@ -2076,8 +2241,8 @@ function reset(sd, at, force) {
 // THE LAWS, the same for every one of them:
 //   1. it goes to where a sound was made. The one loud sound, a ping, is heard far (C.hearPing m) and brings it fast
 //      (near twice the craft flat out), true to the spot, and it casts about there long and wide (C.searchT s,
-//      C.searchR m): a ping is to be paid for. A faint sound (a knock on rock, what calls) brings it slowly. The
-//      engine makes none
+//      C.searchR m): a ping is to be paid for. So does a loose one coming to rest (see LOOSE). A faint sound (a
+//      knock on rock, what calls) brings it slowly. The engine makes none
 //   2. near, nothing between, it comes straight at the craft, sound or none. How near is how fast the craft goes:
 //      C.senseMin m held still, up to C.senseMax m flat out (senseR)
 //   3. coming at the craft it is as quick as the craft flat out (the fast one quicker): it is not outrun, only lost.
@@ -2540,6 +2705,7 @@ function ping(free) {
     if (m >= 2) pend.push({ c, t: S.t + dm / C.ps, pts, ox: sub.x, oy: sub.y });
     if (m >= 2 && c.kind === 'scrap') ringScrap(c, pts, dm);
     if (m >= 2 && c.kind === 'stalk') swayStalk(c, pts, dm);
+    if (m >= 2 && c.loose && c.st === 'set') creakLoose(c, pts, dm);
   }
   for (const c of fauna) if (Math.hypot(c.x - sub.x, c.y - sub.y) < (c.kind === 'ray' ? 10 : 16)) spook(c);
   if (S.phase === 1 && !free && Math.random() < 0.2) ghostBlob();
@@ -2635,6 +2801,7 @@ function update(dt) {
     pend = pend.filter(q => !q.done);
     for (const c of things) if (c.gone && c.solid && S.t > c.gone) c.solid = false;
     phaseStep();
+    looseStep();
     seepStep();
     for (const c of giants) stepGiant(c, dt);
     giants = giants.filter(c => Math.abs(c.seg[0].x - sub.x) < 100 && c.seg[0].y > sub.y - 140);
@@ -2760,7 +2927,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b49';
+const BUILD = 'b50';
 const report = m => { if (errBox.textContent) return; errBox.textContent = say('오류', 'error') + ' (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -2860,7 +3027,7 @@ function draw() {
   rings = rings.filter(w => (S.t - w.t) * BV < BR);
   for (const w of lost ? [] : rings) {
     const age = S.t - w.t, R = 1.5 + age * BV, L = w.off, jx = L > 0.5 ? (Math.random() - 0.5) * 0.7 : 0, jy = L > 0.5 ? (Math.random() - 0.5) * 0.7 : 0;
-    for (const [o0, f] of [[0, 1], [-1.8, 0.45]]) {
+    for (const [o0, f] of w.loud ? [[0, 1.5], [-1.8, 0.9], [-3.6, 0.45]] : [[0, 1], [-1.8, 0.45]]) {
       const o = o0 * (1 + 0.6 * L * Math.sin(w.ph * 2 + age * 2.4)), r = R + o;
       if (r <= 1) continue;
       const st = 0.8 / r, A = L * (0.05 * r + 0.5);
@@ -3828,6 +3995,31 @@ const sfx = (() => {
       const sb = src(brown, true), lb = filt('lowpass', 160), gb = A.createGain();   // and the mass of water under it, felt
       gb.gain.setValueAtTime(0.0001, t); gb.gain.exponentialRampToValueAtTime(0.3 * v, t + len * 0.5); gb.gain.exponentialRampToValueAtTime(0.0001, t + len * 0.95);
       sb.connect(lb); lb.connect(gb); for (const o of out) gb.connect(o); sb.start(t); sb.stop(t + len);
+    },
+    // a loose one, touched: the stalactite cracks (a dry crackle), the cable's weight comes away with a twang, the
+    // boulder grinds off its seat
+    crack(d, v) {
+      if (!A) return; const t = A.currentTime;
+      if (v === 'drip') for (let k = 0; k < 5; k++) { const s = src(white), bp = filt('bandpass', 2600 + Math.random() * 1800, 2); s.connect(bp); env(bp, t + k * 0.13 + Math.random() * 0.05, 0.002, 0.18, 0.05, [Mo, wet]); s.start(t + k * 0.13); s.stop(t + k * 0.13 + 0.12); }
+      else if (v === 'cable') { this.clang(6, 0, 0.25); const o = A.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(190, t); o.frequency.exponentialRampToValueAtTime(70, t + 0.3); const lp = filt('lowpass', 900); o.connect(lp); env(lp, t, 0.005, 0.06, 0.3, [Mo]); o.start(t); o.stop(t + 0.4); }
+      else { const s = src(brown), lp = filt('lowpass', 300); s.connect(lp); env(lp, t, 0.08, 0.5, 0.5, [Mo]); s.start(t); s.stop(t + 0.7); }
+    },
+    // a loose one, lit by a ping: a short low creak, as of something that has not quite settled
+    creak(d, p = 0, delay = 0) {
+      if (!A) return; const t = A.currentTime + delay, v = Math.max(0.15, 1 - d / 60), o = A.createOscillator(), bp = filt('bandpass', 420, 3), pn = A.createStereoPanner ? A.createStereoPanner() : null, out = pn ? [pn, wet] : [M, wet];
+      if (pn) { pn.pan.value = p; pn.connect(M); }
+      o.type = 'sawtooth'; o.frequency.setValueAtTime(150, t); o.frequency.linearRampToValueAtTime(118, t + 0.45);
+      const am = A.createOscillator(), ag = A.createGain(); am.frequency.value = 23; ag.gain.value = 0.5; am.connect(ag);
+      o.connect(bp); const g = env(bp, t, 0.06, 0.05 * v, 0.4, out); ag.connect(g.gain); o.start(t); o.stop(t + 0.55); am.start(t); am.stop(t + 0.55);
+    },
+    // one come to rest: as loud as a ping, a crash of rock on rock and the long rumble after it; duller the farther
+    crash(d, p = 0) {
+      if (!A) return; const t = A.currentTime, v = Math.max(0.12, 1 - d / 220), pn = A.createStereoPanner ? A.createStereoPanner() : null, out = pn ? [pn, wet] : [M, wet];
+      if (pn) { pn.pan.value = p; pn.connect(M); }
+      const s = src(brown), lp = filt('lowpass', Math.max(260, 1400 - d * 5)); s.connect(lp); env(lp, t, 0.004, 1.1 * v, 1.3, out); s.start(t); s.stop(t + 1.6);
+      const w = src(white), bp = filt('bandpass', Math.max(500, 1800 - d * 6), 0.8); w.connect(bp); env(bp, t, 0.002, 0.25 * v, 0.25, out); w.start(t); w.stop(t + 0.4);
+      const o = A.createOscillator(); o.frequency.setValueAtTime(48, t); o.frequency.exponentialRampToValueAtTime(30, t + 0.8); env(o, t, 0.005, 0.5 * v, 0.9, out); o.start(t); o.stop(t + 1);
+      const r = src(brown, true), rl = filt('lowpass', 150); r.connect(rl); env(rl, t + 0.15, 0.3, 0.5 * v, 2.4, out); r.start(t); r.stop(t + 3.2);
     },
     // a knock on rock, far off: duller the farther
     knock(d, delay = 0) {
