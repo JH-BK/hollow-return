@@ -999,6 +999,7 @@ function hitThing(c, pts, ox, oy) {
   c.seen = S.t;
   if (c.kind === 'ghost') { if (!c.self && !c.gone) c.gone = S.t + 0.7; return; }
   if (c.id) return;
+  if (KNOWN.has(c.kind)) { identify(c); return; }   // a kind known before (this dive or any): known at the first return
   const F = surf(c);
   let add = 0;
   for (let i = 0; i < pts.length; i += 3) {
@@ -1017,6 +1018,7 @@ function hitThing(c, pts, ox, oy) {
 // the long ones and the bells: the same, by how much of their length (a bell: of its dome) a ping has touched
 function hitLong(c, j, n) {
   if (c.id) return;
+  if (KNOWN.has(c.kind)) { identify(c); return; }
   (c.sn2 = c.sn2 || new Set()).add(j);
   c.cov = c.sn2.size / n;
   if (c.cov >= IDK) identify(c);
@@ -2945,7 +2947,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b53';
+const BUILD = 'b54';
 const report = m => { if (errBox.textContent) return; errBox.textContent = say('오류', 'error') + ' (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
