@@ -1226,6 +1226,12 @@ const CN = tr({ fork: ['갈래 해구', 'forked trench'], rooms: ['큰 방', 'gr
   cur: ['해류', 'current'], rock: ['낙석', 'rockfall'], sos: ['구조 신호', 'distress signal'], fake: ['가짜 신호', 'false signal'] });
 let seen = new Set();
 try { seen = new Set(JSON.parse(localStorage.getItem('simhae-seen') || '[]')); } catch (e) {}
+// what has been met, ever, of all there is, by kind (n / m on the main screen). The first dive's plain shaft, bare
+// rock and plain one are where everything starts, so they are not counted; the secrets come last
+const DISC = [['지형', 'terrain', ['fork', 'rooms', 'slope', 'abyss', 'canyon', 'maze']], ['바닥', 'seabed', ['vent', 'silt', 'basalt', 'bone']],
+  ['무언가', 'things', ['fast', 'keen', 'pair', 'still', 'guard', 'mimic']], ['사건', 'events', ['cur', 'rock', 'sos', 'fake']]];
+const discParts = () => [...DISC.map(([ko, en, ks]) => say(ko, en) + ' ' + pad2(ks.filter(k => seen.has(k)).length) + ' / ' + pad2(ks.length)),
+  say('발견', 'found') + ' ' + pad2(FOUND.size) + ' / ' + pad2(NSEC)];
 function noteSeen() {
   S.newC = new Set([...S.met].filter(k => !seen.has(k)));
   for (const k of S.met) seen.add(k);
@@ -2350,7 +2356,9 @@ function quitStep(dt) {
 }
 
 /* ---------- step ---------- */
-const camTitle = () => SH / S.ppm * 0.17;
+// on the main screen the craft sits a third of the way down, or lower if the words above (S.titleBot) reach further:
+// the surface, 3 m over the craft, stays clear of them
+const camTitle = () => (SH / 2 - Math.max(SH * 0.33, (S.titleBot || 0) + 3 * S.ppm + 30 * (S.k || 1))) / S.ppm;
 function update(dt) {
   S.t += dt; S.dt = dt;
   // the glass goes dark (a line, a point), a new dive is made in the dark, and the glass comes on into it; given up,
@@ -2494,7 +2502,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b44';
+const BUILD = 'b45';
 const report = m => { if (errBox.textContent) return; errBox.textContent = say('오류', 'error') + ' (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -2847,22 +2855,23 @@ function dead(W, H, k) {
   route(L.P, k, a, at);
   if (at > 1.8) again(cx, H, k);
 }
+// a row of names joined by dots, in the font set: one line, or two with the names shared out evenly; if two are still
+// too wide (English runs longer than Korean), each line filled as far as the width goes
+function wrapRow(ps, maxW) {
+  if (!ps.length) return [];
+  const one = ps.join(' · '), h = Math.ceil(ps.length / 2), two = [ps.slice(0, h).join(' · '), ps.slice(h).join(' · ')];
+  if (g.measureText(one).width <= maxW) return [one];
+  if (two.every(l => g.measureText(l).width <= maxW)) return two;
+  const out = []; let cur = '';
+  for (const p of ps) { const t = cur ? cur + ' · ' + p : p; if (cur && g.measureText(t).width > maxW) { out.push(cur); cur = p; } else cur = t; }
+  out.push(cur); return out;
+}
 // the dive's character, its temper and its happenings, as met; new ones marked
 function condLines(W, H, k) {
   g.font = `${Math.round(13 * k)}px ${KOR}`;
   const parts = Object.keys(CN).filter(c => S.met && S.met.has(c)).map(c => CN[c] + (S.newC && S.newC.has(c) ? say(' (처음)', ' (new)') : ''));
   const maxW = (wide(W, H) ? W * 0.5 : W) - 90 * k, out = [];
-  // one line, or two with the names shared out evenly; if two are still too wide (English runs longer than
-  // Korean), each line filled as far as the width goes
-  const fit = ps => {
-    if (!ps.length) return;
-    const one = ps.join(' · '), h = Math.ceil(ps.length / 2), two = [ps.slice(0, h).join(' · '), ps.slice(h).join(' · ')];
-    if (g.measureText(one).width <= maxW) { out.push(one); return; }
-    if (two.every(l => g.measureText(l).width <= maxW)) { out.push(...two); return; }
-    let cur = '';
-    for (const p of ps) { const t = cur ? cur + ' · ' + p : p; if (cur && g.measureText(t).width > maxW) { out.push(cur); cur = p; } else cur = t; }
-    out.push(cur);
-  };
+  const fit = ps => out.push(...wrapRow(ps, maxW));
   fit(parts);
   // secrets: how many of all, ever, then what this dive found
   if (FOUND.size) fit([say('발견 ', 'found ') + pad2(FOUND.size) + ' / ' + pad2(NSEC), ...(S.found || []).map(c => SK[c] + (S.newF && S.newF.has(c) ? say(' (처음)', ' (new)') : ''))]);
@@ -3032,8 +3041,14 @@ function titleDraw(W, H, k) {
   const tw = spaced(T, W / 2, y, fs * 0.22);
   g.strokeStyle = `rgba(${INK},${0.3 * a})`; g.lineWidth = Math.max(1, k);
   g.beginPath(); g.moveTo(W / 2 - tw / 2, y + fs * 0.52); g.lineTo(W / 2 + tw / 2, y + fs * 0.52); g.stroke();
-  const rec = S.dive > 0 ? [say('잠수 ', 'dive ') + pad2(S.dive), say('기록 ', 'best ') + pad(S.best) + ' m', FOUND.size ? say('발견 ', 'found ') + pad2(FOUND.size) + ' / ' + pad2(NSEC) : ''].filter(Boolean).join(' · ') : '';
-  if (rec) { g.font = `${Math.round(15 * k)}px ${KOR}`; g.textAlign = 'center'; g.fillStyle = `rgba(${INK},${0.55 * a})`; g.fillText(rec, W / 2, y + fs * 0.52 + 26 * k); }
+  const rec = S.dive > 0 ? say('잠수 ', 'dive ') + pad2(S.dive) + ' · ' + say('기록 ', 'best ') + pad(S.best) + ' m' : '';
+  if (rec) {
+    g.font = `${Math.round(15 * k)}px ${KOR}`; g.textAlign = 'center'; g.fillStyle = `rgba(${INK},${0.55 * a})`; g.fillText(rec, W / 2, y + fs * 0.52 + 26 * k);
+    g.font = `${Math.round(14 * k)}px ${KOR}`; g.fillStyle = `rgba(${INK},${0.45 * a})`;
+    const dl = wrapRow(discParts(), W - 48 * k);
+    dl.forEach((t, i) => g.fillText(t, W / 2, y + fs * 0.52 + (52 + i * 19) * k));
+    if (S.stage === 'title') S.titleBot = y + fs * 0.52 + (52 + (dl.length - 1) * 19 + 8) * k;
+  } else if (S.stage === 'title') S.titleBot = y + fs * 0.52;
   langDraw(k, a);
   g.fillStyle = `rgba(${INK},${0.25 * a})`; g.font = `${Math.round(14 * k)}px ${FIG}`; g.textAlign = 'right'; g.textBaseline = 'alphabetic';
   g.fillText(BUILD, W - 40 * k, H - 30 * k);
@@ -3043,16 +3058,17 @@ function titleDraw(W, H, k) {
   g.beginPath(); g.moveTo(x - 18 * k, py - 6 * k); g.lineTo(x - 8 * k, py); g.lineTo(x - 18 * k, py + 6 * k); g.closePath(); g.fill();
   g.fillText(txt, x, py);
 }
-// the language, top right of the main screen: both names, the one in use bright; a tap (click) on them changes it
-function langBtn() { return { x1: crt.clientWidth - 30, y: 48, w: 150 }; }
-const langHit = (x, y) => { const B = langBtn(); return x > B.x1 - B.w && x < B.x1 + 24 && Math.abs(y - B.y) < 26; };
+// the language, bottom left of the main screen, across from the build number: both names, the one in use bright;
+// a tap (click) on them changes it
+function langBtn() { return { x0: 40, y: crt.clientHeight - 36, w: 150 }; }
+const langHit = (x, y) => { const B = langBtn(); return x > B.x0 - 24 && x < B.x0 + B.w && Math.abs(y - B.y) < 26; };
 function langDraw(k, a) {
-  const B = langBtn(), y = B.y * k, en = 'English', sep = '  ·  ';
-  g.font = `${Math.round(15 * k)}px ${KOR}`; g.textAlign = 'right'; g.textBaseline = 'middle';
-  let x = B.x1 * k;
-  g.fillStyle = `rgba(${INK},${(LANG === 'en' ? 0.85 : 0.3) * a})`; g.fillText(en, x, y); x -= g.measureText(en).width;
-  g.fillStyle = `rgba(${INK},${0.3 * a})`; g.fillText(sep, x, y); x -= g.measureText(sep).width;
-  g.fillStyle = `rgba(${INK},${(LANG === 'ko' ? 0.85 : 0.3) * a})`; g.fillText('한국어', x, y);
+  const B = langBtn(), y = B.y * k, sep = '  ·  ';
+  g.font = `${Math.round(15 * k)}px ${KOR}`; g.textAlign = 'left'; g.textBaseline = 'middle';
+  let x = B.x0 * k;
+  g.fillStyle = `rgba(${INK},${(LANG === 'ko' ? 0.85 : 0.3) * a})`; g.fillText('한국어', x, y); x += g.measureText('한국어').width;
+  g.fillStyle = `rgba(${INK},${0.3 * a})`; g.fillText(sep, x, y); x += g.measureText(sep).width;
+  g.fillStyle = `rgba(${INK},${(LANG === 'en' ? 0.85 : 0.3) * a})`; g.fillText('English', x, y);
 }
 function setLang(v, keep = true) {
   LANG = v; if (keep) try { localStorage.setItem('simhae-lang', v); } catch (e) {}
