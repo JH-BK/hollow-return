@@ -521,10 +521,9 @@ function sdThing(c, x, y) {
       if (Math.abs(a) >= 0.42) return Math.abs(Math.hypot(lx, ly) - 3.8) - 0.4;
       return Math.hypot(lx - 3.8 * Math.cos(0.42), Math.abs(ly) - 3.8 * Math.sin(0.42)) - 0.4;
     }
-    case 'cable': {   // from the rock above, down to a weight that hangs clear; once the weight is off, the line alone
-      if (c.cut) { const t = Math.max(-c.L / 2, Math.min(c.L / 2 - 2.2, dy)); return Math.hypot(dx, dy - t) - 0.32; }
-      const t = Math.max(-c.L / 2, Math.min(c.L / 2 - 1.6, dy));
-      return Math.min(Math.hypot(dx, dy - t) - 0.32, Math.max(Math.abs(dx) - 0.9, Math.abs(dy - c.L / 2 + 0.8) - 0.8));
+    case 'cable': {   // a line from the rock above, down to where the weight hangs (the weight is a thing of its own)
+      const t = Math.max(-c.L / 2, Math.min(cableEnd(c), dy));
+      return Math.hypot(dx, dy - t) - 0.32;
     }
     case 'drip': {   // a cone from the rock above, point down; come down, a broken stub
       const L = c.brk ? 1.9 : 3.8, t = Math.max(0, Math.min(1, (ly + L / 2) / L)), hw = c.brk ? 0.35 + 0.4 * (1 - t) : 0.08 + 0.72 * (1 - t) ** 1.3;
@@ -747,7 +746,7 @@ function looseAt(v, a, b) {
     const y = a + crng() * (b - a), side = crng() < 0.5 ? -1 : 1, x = axis(y) + side * (3 + crng() * Math.min(halfW(y, side) + 6, LOOSE.off));
     if (terrain(x, y) < 2.5) continue;
     const c = v === 'drip' ? dripAt(x, y) : v === 'cable' ? cableAt(x, y) : stoneAt(x, y);
-    if (c) { c.loose = v; c.st = 'set'; things.push(c); return true; }
+    if (c) { c.loose = v; c.st = 'set'; things.push(c); if (c.w) { c.w.loose = 'weight'; c.w.st = 'hang'; things.push(c.w); } return true; }
   }
   return false;
 }
@@ -777,8 +776,13 @@ function cableAt(x, y) {
   if (fl == null || fl - y < 8) return null;
   const c = mkThing('cable', x, (top + y) / 2, 0);
   c.L = y - top + 1; c.r = c.L / 2 + 1;
-  return fits(c, 0, null) ? c : null;
+  if (!fits(c, 0, null)) return null;
+  c.solid = false;   // a line: the craft goes through it (and that is the touch), and a ping goes past it
+  c.w = mkThing('weight', x, c.y + c.L / 2 - 0.8, 0); c.w.cab = c;
+  return c;
 }
+// where the line ends: at the weight's top while it hangs, a little shorter once it is off
+const cableEnd = c => c.L / 2 - (c.cut ? 2.2 : 1.6);
 // a boulder: on a sloping floor below (x, y), set down on it, and only where, given a push, it would roll 12 m or more
 function stoneAt(x, y) {
   const fl = floorBelow(x, y, 12);
@@ -825,10 +829,10 @@ function looseStep() {
   const dt = S.dt;
   for (let i = 0; i < things.length; i++) {
     const c = things[i];
-    if (!c.loose || c.st === 'down') continue;
+    if (!c.loose || c.st === 'down' || c.st === 'hang') continue;
     const dd = Math.hypot(c.x - sub.x, c.y - sub.y), pan = Math.max(-1, Math.min(1, (c.x - sub.x) / 40));
     if (c.st === 'set') {
-      if (S.stage !== 'play' || dd > c.r + 4 || sdThing(c, sub.x, sub.y) > C.subR + LOOSE.touch) continue;
+      if (S.stage !== 'play' || dd > c.r + 4 || Math.min(sdThing(c, sub.x, sub.y), c.w ? sdThing(c.w, sub.x, sub.y) : 1e9) > C.subR + LOOSE.touch) continue;
       c.st = 'go'; c.t0 = S.t; c.vx = c.vy = 0;
       if (c.loose === 'stone') { const ux = (c.x - sub.x) / (dd || 1), uy = (c.y - sub.y) / (dd || 1); c.vx = ux * LOOSE.push; c.vy = uy * LOOSE.push; }
       sfx.crack(0, c.loose);
@@ -838,8 +842,8 @@ function looseStep() {
       if (S.t - c.t0 < (c.loose === 'drip' ? LOOSE.dripT : c.loose === 'cable' ? LOOSE.snapT : 0)) continue;
       if (c.loose === 'cable') {   // the weight comes off; the line stays
         c.cut = true; c.sf = null; c.st = 'down';
-        const w = mkThing('weight', c.x, c.y + c.L / 2 - 0.8, 0);
-        w.loose = 'weight'; w.st = 'move'; w.vx = w.vy = 0; w.solid = false; things.push(w);
+        const w = c.w;
+        w.st = 'move'; w.t0 = S.t; w.vx = w.vy = 0; w.solid = false; w.sf = null; w.cov = 0;
         continue;
       }
       c.st = 'move'; c.solid = false;
@@ -899,6 +903,24 @@ function ringScrap(c, pts, dm) {
   const a = Math.random() * TAU, L = 3 + Math.random() * 3, n = 4 + ((Math.random() * 3) | 0), ox = c.x + Math.cos(a) * (c.r + 1.5), oy = c.y + Math.sin(a) * (c.r + 1.5), ua = a + (Math.random() - 0.5) * 2;
   for (let j = 0; j < n; j++) { const x = ox + Math.cos(ua) * L * j / n, y = oy + Math.sin(ua) * L * j / n; if (open(x, y) > 0.3) becho.push({ x, y, t: t0 + 0.15 + j * 0.04, k: 'm' }); }
   if (S.t > (S.clangT || 0)) { S.clangT = S.t + 0.3; sfx.clang(dm, Math.max(-1, Math.min(1, (c.x - sub.x) / 30)), dm / C.ps); }
+}
+// a cable, as a ping finds it: too thin to give back points, only a faint straight line, along what of it the ping
+// reaches (in range, nothing between). Each stretch with where it is nearest, for when its return comes back
+function cableLit(d, n, rr, q) {
+  const out = [];
+  for (const c of things) {
+    if (c.kind !== 'cable' || Math.abs(c.x - sub.x) > rr + 2 || Math.abs(c.y - sub.y) > rr + c.r) continue;
+    const y0 = c.y - c.L / 2, y1 = c.y + cableEnd(c);
+    let run = null;
+    for (let y = y0; y <= y1 + 0.01; y += 0.5) {
+      const dx = c.x - sub.x, dy = y - sub.y, r = Math.hypot(dx, dy), i = ((Math.round(Math.atan2(dy, dx) / TAU * n) % n) + n) % n;
+      const lit = r < rr && terrain(c.x, y) > 0 && (d[i] < 0 ? !(clouds.length && fogged(sub.x, sub.y, c.x, y)) : d[i] > r - 0.4) && (!q || q[i] > 0.5);
+      if (lit) { if (!run) run = { x: c.x, y0: y, y1: y, r }; run.y1 = y; run.r = Math.min(run.r, r); }
+      else if (run) { out.push(run); run = null; }
+    }
+    if (run) out.push(run);
+  }
+  return out;
 }
 // a loose one, lit: its returns come back trembling a little, the way a stalk's do, and it creaks
 function creakLoose(c, pts, dm) {
@@ -2660,7 +2682,7 @@ function ping(free) {
     for (let i = hits.length - 1; i >= 0; i--) if (hits[i] > HUSHR && inZone('hush', sub.y, 0)) hits.splice(i, 1);
     if (inZone('hush', sub.y)) S.met.add('hush');
   }
-  pings.push({ x: sub.x, y: sub.y, t0: S.t, d, n, clut: q ? [] : clut, hitG: new Set(), id: S.pn, rr, q });
+  pings.push({ x: sub.x, y: sub.y, t0: S.t, d, n, clut: q ? [] : clut, hitG: new Set(), id: S.pn, rr, q, cab: cableLit(d, n, rr, q) });
   if (inZone('echo', sub.y)) {   // and here the walls answer again a moment later, from the wrong side
     const sh = Math.round(n * (0.07 + Math.random() * 0.07)) * (Math.random() < 0.5 ? -1 : 1), d2 = new Float32Array(n);
     for (let i = 0; i < n; i++) d2[i] = d[((i - sh) % n + n) % n];
@@ -2705,7 +2727,7 @@ function ping(free) {
     if (m >= 2) pend.push({ c, t: S.t + dm / C.ps, pts, ox: sub.x, oy: sub.y });
     if (m >= 2 && c.kind === 'scrap') ringScrap(c, pts, dm);
     if (m >= 2 && c.kind === 'stalk') swayStalk(c, pts, dm);
-    if (m >= 2 && c.loose && c.st === 'set') creakLoose(c, pts, dm);
+    if (m >= 2 && c.loose && (c.st === 'set' || c.st === 'hang')) creakLoose(c, pts, dm);
   }
   for (const c of fauna) if (Math.hypot(c.x - sub.x, c.y - sub.y) < (c.kind === 'ray' ? 10 : 16)) spook(c);
   if (S.phase === 1 && !free && Math.random() < 0.2) ghostBlob();
@@ -2927,7 +2949,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b50';
+const BUILD = 'b51';
 const report = m => { if (errBox.textContent) return; errBox.textContent = say('오류', 'error') + ' (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -2982,6 +3004,12 @@ function draw() {
       const al = (l + 0.6) / LV;
       g.strokeStyle = `rgba(${INK},${al * 0.75})`; g.stroke(lines[l]);
       g.fillStyle = `rgba(${INK},${al})`; g.fill(dots[l]);
+    }
+    for (const s of p.cab || []) {
+      const b = bright(age0 - s.r / C.ps);
+      if (b <= 0.01 || s.y1 - s.y0 < 0.4) continue;
+      g.strokeStyle = `rgba(${INK},${0.3 * b})`; g.lineWidth = lw * 0.8;
+      g.beginPath(); g.moveTo(X(s.x), Y(s.y0)); g.lineTo(X(s.x), Y(s.y1)); g.stroke();
     }
     g.fillStyle = `rgba(${INK},0.3)`;
     for (let c = 0; c < p.clut.length; c += 2) {
