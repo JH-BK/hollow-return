@@ -2280,6 +2280,14 @@ function die(b) {
     if (!best || sc > best.sc) best = { a, free, sc };
   }
   S.drag = { x0: sub.x, y0: sub.y, ux: Math.cos(best.a), uy: Math.sin(best.a), L: Math.max(2, Math.min(8, best.free - 2.2)), cut: false };
+  // where it was last seen means nothing now: it is here. Its old returns go, and the front of it, touching the
+  // craft, comes back once, at once, the side toward the craft; that return is what is pulled away with the craft
+  becho = becho.filter(e => e.k !== 'b');
+  if (b) b.seg.forEach((s, j) => {
+    if (j > 5) return;
+    const r = segR(j), a = Math.atan2(s.y - sub.y, s.x - sub.x), nq = j < 3 ? 2 : 0;
+    for (let q = -nq; q <= nq; q++) { const aa = a + Math.PI + q * 0.42; becho.push({ x: s.x + Math.cos(aa) * r, y: s.y + Math.sin(aa) * r, t: S.t, k: 'b', tk: true }); }
+  });
   S.shake = Math.max(S.shake, 7);
   sfx.seize(DRAG);
 }
@@ -2290,8 +2298,8 @@ function deathStep(dt) {
     const f = 0.15 * sstep(0, 0.1, a) + 0.85 * Math.pow(Math.max(0, a - 0.1) / (DRAG - 0.1), 2);
     const nx = D.x0 + D.ux * D.L * f, ny = D.y0 + D.uy * D.L * f, ddx = nx - sub.x, ddy = ny - sub.y;
     sub.x = nx; sub.y = ny;
-    // its own echo goes along with the craft (it has it)
-    for (const e of becho) if (e.k === 'b' && Math.hypot(e.x - sub.x, e.y - sub.y) < 14) { e.x += ddx; e.y += ddy; }
+    // its return goes along with the craft, all of it: it has the craft
+    for (const e of becho) if (e.tk) { e.x += ddx; e.y += ddy; }
   } else if (!D.cut) { D.cut = true; tear(1); sfx.death(); }
 }
 // given up: the picture breaks up into static, faster and faster, and goes dark at once; then on again, at the title
@@ -2451,7 +2459,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b39';
+const BUILD = 'b40';
 const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
