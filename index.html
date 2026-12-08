@@ -39,9 +39,9 @@ const C = {
   view: 50,                 // meters across the shorter screen side
   subR: 1.1, acc: 7.5, drag: 1.5, vmax: 4.6, bumpV: 1.1,
   ps: 42, range: 46, cd: 1.4, rays: 600, fade: 1.8, hold: 7, nzFar: 45,
-  hearPing: 150, hearBump: 30, callSpeed: 55,
-  hunt: 5.0, chase: 3.3, drift: 2.2, roam: 1.0, search: 2.0, rockK: 0.5,
-  sense: 6, senseStill: 3, nearR: 20, eng: 26, engMin: 0.9, catchR: 2.0, searchT: 7, leash: 140, segN: 11, segGap: 1.25, jumpMin: 60,
+  hearPing: 200, hearBump: 30, callSpeed: 55,
+  hunt: 9.0, chase: 3.3, drift: 2.2, roam: 1.0, search: 3.0, rockK: 0.5,
+  sense: 6, nearR: 20, catchR: 2.0, searchT: 18, searchR: 18, huntErr: 0.02, leash: 140, segN: 11, segGap: 1.25, jumpMin: 60,
 };
 
 /* ---------- noise and the trench ---------- */
@@ -69,7 +69,7 @@ let N = mkNoise(1), seed = 1;
 // string of wide chambers on narrow throats), slope (long sloping galleries, back and forth), abyss (a void wider than
 // a ping reaches, spires standing in it, pits in its floor). VAR, the shaft only: plain | canyon (narrow, tight bends) |
 // maze (worm tunnels either side). BIO, the ground: rock (bare and broken), vent (hot springs: chimneys, and a hiss
-// that hides the engine), silt (soft and lumpy: a knock raises a cloud no ping goes through), basalt (columns standing
+// that fills the ear), silt (soft and lumpy: a knock raises a cloud no ping goes through), basalt (columns standing
 // in the walls: hard, so a knock rings out and carries), bone (pitted walls, the remains of large things, and the
 // long ones come by twice as often). Neither the ground nor what lies on it copies a secret place (the ribs, the wall)
 let SITE = 'shaft', VAR = 'plain', BIO = 'rock', MIS = 'get', FK = 0, EV = { cur: null, rock: null, sos: null };
@@ -719,7 +719,7 @@ function scratch(x, y, sd) {
   things.push(c); return true;
 }
 // a seep breathes out now and then: for SEEP.len s a column of bubbles goes up from its mouth (SEEP.col m), with a
-// roar. Close to the column the roar covers the engine, as boiling water does; and a ping does not see through it
+// roar. A ping does not see through the column
 const SEEP = { every: 9, more: 5, len: 3, col: 14, hide: 22 };
 const seepMouth = c => [c.x + 0.9 * c.sn, c.y - 0.9 * c.cs];
 const erupting = c => c.kind === 'seep' && S.t < (c.er || 0);
@@ -845,10 +845,10 @@ function newGiant(first) {
 }
 function stepGiant(c, dt) {
   const h = c.seg[0], bell = c.kind === 'bell', dx = h.x - sub.x, dy = h.y - sub.y, d = Math.hypot(dx, dy);
-  // the long one hears the engine the way the thing below does, and comes to see what made it. Too loud too close,
-  // it starts and goes. It does no harm
+  // the long one, as the thing below: near (26 m), it comes to see the craft. Too close, it starts and goes. It does
+  // no harm
   if (!bell && !c.flee) {
-    if (d < S.eng) {
+    if (d < 26) {
       if (d < 12) { c.flee = true; c.inv = null; sfx.groan(d, Math.max(-1, Math.min(1, dx / 30))); S.shake = Math.max(S.shake, 5); earAdd(h.x, h.y, 1.2, 120, 1, c); }
       else { c.inv = [sub.x, sub.y]; c.invT = S.t; c.lin = 0; c.shy = false; }
     }
@@ -927,7 +927,7 @@ function ghostBlob() {
 }
 
 /* ---------- the small ones: they live here, do no harm and make no noise; only where nothing hunts ---------- */
-// A school that wheels beside the way and scatters from the engine or a ping; a flat thing that lies on a ledge and,
+// A school that wheels beside the way and scatters from the craft come close or a ping; a flat thing that lies on a ledge and,
 // disturbed, lifts and glides off to settle further on. The noise only ever means something that could be dangerous,
 // so these make none, and they keep to where it is quiet: before the dread, and away from anything asleep or awake.
 // When it stops being quiet they go.
@@ -1016,7 +1016,7 @@ function shove(o, minO) {
 function stepFauna(c, dt) {
   const d = Math.hypot(c.x - sub.x, c.y - sub.y);
   if (!c.leave && !safeAt(c.x, c.y)) { c.leave = true; c.sT = -99; spook(c); if (c.kind === 'ray' && c.mode !== 'lift') c.mode = 'glide'; }
-  if (S.eng > 1.5 && d < Math.min(S.eng, c.kind === 'ray' ? 15 : 22) || d < (c.kind === 'ray' ? 5 : 7)) spook(c);
+  if (d < (c.kind === 'ray' ? 5 : 7)) spook(c);
   if (c.kind === 'school') {
     const fresh = S.t - c.sT < 2.4;
     let tx, ty, sp;
@@ -2010,12 +2010,12 @@ function listenStep(dt) {
   for (const c of giants) if (c.kind !== 'bell') loud(c.seg[0].x, c.seg[0].y, 0.5, 150, c);
   S.hiss = false;
   for (const c of things) {
-    if (c.kind === 'vent' || c.kind === 'chimney') {   // boiling water: it hisses, and close by it covers the engine
+    if (c.kind === 'vent' || c.kind === 'chimney') {   // boiling water: it hisses
       const tl = c.kind === 'vent' ? 3.2 : 7.8, x = c.x + tl * c.sn, y = c.y - tl * c.cs, dd = Math.hypot(x - sub.x, y - sub.y), v = 0.4 * (1 - dd / 55);
       earAdd(x, y, 0.4, 55, ka, c);
       if (v > vg) { vg = v; vp = Math.max(-1, Math.min(1, (x - sub.x) / 20)); }
       if (dd < 11) S.hiss = true;
-    } else if (erupting(c)) {   // a seep breathing out: as loud as boiling water, and close by it hides the engine
+    } else if (erupting(c)) {   // a seep breathing out: as loud as boiling water
       const [x, y] = seepMouth(c), dd = dSeg(sub.x, sub.y, x, y, x, y - SEEP.col), v = 0.4 * (1 - dd / 80);
       earAdd(x, y - 4, 0.6, 80, ka, c);
       if (v > vg) { vg = v; vp = Math.max(-1, Math.min(1, (x - sub.x) / 20)); }
@@ -2050,7 +2050,7 @@ function reset(sd, at, force) {
   roll(force);
   sub.y = at && at.y > 3 ? at.y : 3; sub.x = at && at.y > 3 ? at.x : axis(sub.y); sub.vx = sub.vy = 0;
   cam.x = sub.x; cam.y = sub.y;
-  pings = []; becho = []; touches = []; beasts = []; pend = []; mimics = []; rings = []; S.eng = 0; S.lisT = 0;
+  pings = []; becho = []; touches = []; beasts = []; pend = []; mimics = []; rings = []; S.lisT = 0;
   things = []; nearC = []; giants = []; fauna = []; faunaAt = 24 + Math.random() * 10; nextC = 30; giantAt = 40 + Math.random() * 20; ids = 0; crng = rng(seed + 7); log = []; B = null; clouds = [];
   S.met = new Set(); S.newC = null; S.flow = 0;
   S.path = [[sub.x, sub.y]]; S.gi = -1;
@@ -2074,9 +2074,11 @@ function reset(sd, at, force) {
 
 /* ---------- the thing below ---------- */
 // THE LAWS, the same for every one of them:
-//   1. it goes to where a sound was made, and only that. The one loud sound, a ping, brings it fast; a faint one (the
-//      engine, a knock on rock, what calls) slowly. It knows nothing of the craft that it has not heard or seen
-//   2. seen (C.sense m, C.senseStill with the craft held still, and a clear line between), it comes straight at the craft
+//   1. it goes to where a sound was made. The one loud sound, a ping, is heard far (C.hearPing m) and brings it fast
+//      (near twice the craft flat out), true to the spot, and it casts about there long and wide (C.searchT s,
+//      C.searchR m): a ping is to be paid for. A faint sound (a knock on rock, what calls) brings it slowly. The
+//      engine makes none
+//   2. near (C.sense m, nothing between), it comes straight at the craft, sound or none, moving or held still
 //   3. coming at the craft it is always slower than the craft flat out; out of its sight for a moment, it loses the craft
 //      and casts about where it was last seen (so: get out of sight, then be quiet)
 // Its temper this dive differs from the plain one in one thing only. fast: quicker at everything (still slower than
@@ -2104,7 +2106,7 @@ function bait(b) {
 const BASE = { hunt: C.hunt, chase: C.chase, drift: C.drift, ear: 1, n: 1, segN: C.segN, scale: 1 };
 const BTS = {
   normal: { ...BASE },
-  fast: { ...BASE, hunt: 6.2, chase: 3.8, drift: 2.8, segN: 11, scale: 1.1, thick: 0.55, turn: 1.3 },
+  fast: { ...BASE, hunt: 11.0, chase: 3.8, drift: 2.8, segN: 11, scale: 1.1, thick: 0.55, turn: 1.3 },
   keen: { ...BASE, ear: 1.6, segN: 13, scale: 1.2 },
   pair: { ...BASE, n: 2, segN: 8, scale: 0.75 },
   still: { ...BASE, still: true, segN: 9, thick: 1.3 },
@@ -2210,7 +2212,7 @@ function hear(x, y, rad, loud, soft, v, nojump) {
     if (d > rad * (BT.ear || 1) || b.mode === 'chase') continue;
     if (b.guard && Math.hypot(x - b.guard.x, y - b.guard.y) > b.guard.R + 10) continue;   // the warden hears only what is made on its ground
     if (soft && b.mode === 'hunt') continue;
-    const e = d * 0.06;
+    const e = d * C.huntErr;
     b.tx = x + (Math.random() * 2 - 1) * e; b.ty = y + (Math.random() * 2 - 1) * e;
     b.mode = soft ? 'drift' : 'hunt'; b.why = loud ? 'ping' : soft ? 'soft' : 'bump'; b.homing = false; b.post = null; b.ov = false;
   }
@@ -2220,16 +2222,10 @@ function stepBeast(b, dt) {
   if (b.dorm) return;
   const T = BT, h = b.seg[0], dS = Math.hypot(sub.x - h.x, sub.y - h.y), dk = Math.min(1, sub.y / 600), spS = Math.hypot(sub.vx, sub.vy);
   const G = b.guard, dL = G ? Math.hypot(sub.x - G.x, sub.y - G.y) : 0;
-  // law 2: seen, it comes straight at the craft
-  if (!S.seal && dS < (S.lis > 0.6 ? C.senseStill : C.sense) && los(h.x, h.y, sub.x, sub.y)) {
+  // law 2: near, it comes straight at the craft, quiet or not
+  if (!S.seal && dS < C.sense && los(h.x, h.y, sub.x, sub.y)) {
     if (b.mode !== 'chase') b.wh = (b.why || '') + '>' + b.mode;
     b.mode = 'chase'; b.tm = 2.5; b.lx = sub.x; b.ly = sub.y; b.homing = false; b.post = null; b.why = 'see'; b.det = true; }
-  // law 1, the engine: as far as the craft is loud (S.eng, the ring drawn round it) times its ear, a faint sound: it
-  // comes slowly to where it was heard (a little off, more so from far). A warden hears it only on its own ground
-  if (dS < S.eng * (T.ear || 1) && !(G && dL > G.R) && S.t > (b.eT || 0) && b.mode !== 'chase' && b.mode !== 'hunt' && !lurks(b)) {
-    const e = dS * 0.1;
-    b.eT = S.t + 0.5; b.mode = 'drift'; b.tx = sub.x + (Math.random() * 2 - 1) * e; b.ty = sub.y + (Math.random() * 2 - 1) * e; b.homing = false; b.post = null; b.why = 'eng';
-  }
   // gathered (see GATHER), the nearer it is
   const GK = GATHER[BTK], can = dS < GK.R1 && !S.seal && !(S.t < (S.grace || 0) || (!S.got && S.hold > 0)) && los(h.x, h.y, sub.x, sub.y);
   b.cw = (b.cw || 0) + ((can ? sstep(GK.R1, GK.R2, dS) : 0) - (b.cw || 0)) * (1 - Math.exp(-8 * dt));
@@ -2256,7 +2252,7 @@ function stepBeast(b, dt) {
     else { tx = P.x + P.dir * P.w; ty = P.y; sp = 1.3; if (Math.abs(h.x - tx) < 1.2) P.dir = -P.dir; }
   } else if (b.mode === 'search') {
     sp = T.still ? 0 : C.search; b.tm -= dt; b.wt -= dt;   // (the still one waits where it came to)
-    if (b.wt <= 0 || Math.hypot(b.wx - h.x, b.wy - h.y) < 1.5) { b.wx = b.tx + (Math.random() * 2 - 1) * 8; b.wy = b.ty + (Math.random() * 2 - 1) * 8; b.wt = 2; }
+    if (b.wt <= 0 || Math.hypot(b.wx - h.x, b.wy - h.y) < 1.5) { b.wx = b.tx + (Math.random() * 2 - 1) * C.searchR; b.wy = b.ty + (Math.random() * 2 - 1) * C.searchR; b.wt = 2; }
     tx = b.wx; ty = b.wy;
     if (b.tm <= 0) b.mode = 'roam';
   } else if (b.mode === 'wait') {   // at the top of the crack, to and fro across it, slowly
@@ -2413,13 +2409,6 @@ function stepSub(dt) {
       if (-vn > C.bumpV && S.bcd <= 0) bump(-vn, nx, ny);
     }
   }
-}
-// how far the engine carries: nothing at a crawl, some 26 m flat out (about the width of a phone screen); close to boiling water the hiss covers most of
-// it, and in the hollow it stays in the hollow, under the floor in the room there
-function engR() {
-  const sp = Math.hypot(sub.vx, sub.vy);
-  if (sp < C.engMin || S.inEcho || S.seal) return 0;
-  return C.eng * Math.min(1, (sp - C.engMin) / (C.vmax - C.engMin)) ** 1.2 * (S.hiss ? 0.3 : 1);
 }
 function bump(v, nx, ny) {
   S.bcd = 0.5;
@@ -2643,7 +2632,6 @@ function update(dt) {
     for (const c of things) if (c.gone && c.solid && S.t > c.gone) c.solid = false;
     phaseStep();
     seepStep();
-    S.eng = engR();
     for (const c of giants) stepGiant(c, dt);
     giants = giants.filter(c => Math.abs(c.seg[0].x - sub.x) < 100 && c.seg[0].y > sub.y - 140);
     for (const c of fauna) stepFauna(c, dt);
@@ -2768,7 +2756,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b47';
+const BUILD = 'b48';
 const report = m => { if (errBox.textContent) return; errBox.textContent = say('오류', 'error') + ' (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
