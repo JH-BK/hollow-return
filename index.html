@@ -2486,7 +2486,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b42';
+const BUILD = 'b43';
 const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -3577,6 +3577,8 @@ addEventListener('keydown', e => {
   if (e.repeat) return;
   if ((k === 'escape' || k === 'p') && (S.pause || S.stage === 'play')) { S.pause ? resume() : pause(); return; }
   if (S.pause) { if (k === ' ' || k === 'enter') resume(); else if (k === 'q') keys.add(k); return; }
+  // the pause keys, and a modifier or a shortcut (switching apps, reloading), do not start a dive nor end the result
+  if (k === 'escape' || k === 'p' || e.metaKey || e.ctrlKey || e.altKey || ['meta', 'control', 'alt', 'shift', 'tab', 'capslock'].includes(k)) return;
   if (press()) return;
   if (k === ' ' || k === 'enter') ping(); else keys.add(k);
 });
