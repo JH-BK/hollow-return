@@ -2264,9 +2264,9 @@ function ping(free) {
     if (S.inEcho) { sfx.ret(md + 0.62, v * 0.6); sfx.ret(md + 1.24, v * 0.35); }
   }
 }
-// taken: pulled off into the dark for DRAG s (deeper if there is water that way, else the way it came at the craft),
-// turned over and over, the picture tearing more and more; then the signal is gone, and the log comes up through the snow
-const DRAG = 1.75;
+// taken: one jolt, and the craft is yanked a few metres off into the dark (deeper if there is water that way, else the
+// way it came at the craft) in DRAG s; then the signal is gone
+const DRAG = 0.6;
 function die(b) {
   S.stage = 'dead'; S.td = S.t; S.path.push([sub.x, sub.y]); noteSeen();
   remember({ n: S.dive, y: sub.y, k: 'w' });
@@ -2279,33 +2279,29 @@ function die(b) {
     const c = cast(sub.x, sub.y, a, 32), free = c < 0 ? 32 : c, sc = free + 4 * Math.sin(a) + (a === ha ? 2 : 0);
     if (!best || sc > best.sc) best = { a, free, sc };
   }
-  S.drag = { x0: sub.x, y0: sub.y, ux: Math.cos(best.a), uy: Math.sin(best.a), L: Math.max(3, Math.min(28, best.free - 2.2)), w: Math.random() < 0.5 ? -1 : 1, cut: false };
-  S.shake = Math.max(S.shake, 14); tear(1);
+  S.drag = { x0: sub.x, y0: sub.y, ux: Math.cos(best.a), uy: Math.sin(best.a), L: Math.max(2, Math.min(8, best.free - 2.2)), cut: false };
+  S.shake = Math.max(S.shake, 7);
   sfx.seize(DRAG);
 }
 function deathStep(dt) {
   const D = S.drag, a = S.t - S.td;
   if (!D) return;
   if (a < DRAG) {
-    const f = 0.12 * sstep(0, 0.2, a) + 0.88 * Math.pow(Math.max(0, a - 0.2) / (DRAG - 0.2), 1.6);
-    const sw = Math.sin(a * 9) * 0.5 * Math.min(1, a * 2) * D.w;   // shaken from side to side as it goes
-    const nx = D.x0 + D.ux * D.L * f - D.uy * sw, ny = D.y0 + D.uy * D.L * f + D.ux * sw, ddx = nx - sub.x, ddy = ny - sub.y;
+    const f = 0.15 * sstep(0, 0.1, a) + 0.85 * Math.pow(Math.max(0, a - 0.1) / (DRAG - 0.1), 2);
+    const nx = D.x0 + D.ux * D.L * f, ny = D.y0 + D.uy * D.L * f, ddx = nx - sub.x, ddy = ny - sub.y;
     sub.x = nx; sub.y = ny;
-    // its own echo goes along with the craft (it has it); the walls' stay where they are and stream away
+    // its own echo goes along with the craft (it has it)
     for (const e of becho) if (e.k === 'b' && Math.hypot(e.x - sub.x, e.y - sub.y) < 14) { e.x += ddx; e.y += ddy; }
-    if (Math.random() < dt * (3 + 9 * a / DRAG)) tear(0.5 + 0.5 * Math.random());
-    S.shake = Math.max(S.shake, 3 + 6 * a / DRAG);
-  } else if (!D.cut) { D.cut = true; S.intf = 1.4; S.glitch = 1; sfx.death(); }
+  } else if (!D.cut) { D.cut = true; tear(1); sfx.death(); }
 }
 // given up: the picture breaks up into static, faster and faster, and goes dark at once; then on again, at the title
-const QS = 0.9, QB = 0.55;
+const QS = 0.6, QB = 0.4;
 function quitStep(dt) {
   const a = S.t - S.td;
   if (a < QS) {
     const f = a / QS;
-    S.intf = Math.max(S.intf, 0.2 + 1.3 * f * f);
-    if (Math.random() < dt * (4 + 22 * f)) tear(0.4 + 0.6 * f);
-    S.shake = Math.max(S.shake, 2.5 * f);
+    S.intf = Math.max(S.intf, 0.15 + 0.85 * f * f);
+    if (Math.random() < dt * (2 + 10 * f)) tear(0.3 + 0.5 * f);
   } else if (!S.black) { S.black = S.t; sfx.black(true); }
   else if (S.t - S.black > QB) { S.black = 0; reset(); S.stage = 'power'; S.tp = S.t + 0.25; S.next = 'title'; sfx.black(false); }
 }
@@ -2440,7 +2436,7 @@ function update(dt) {
   // the large slow thing makes the same noise, much weaker; it comes in the quiet part, where the noise can be learned
   for (const c of giants) if (c.kind !== 'bell') for (const g of c.seg) target = Math.max(target, (c.kind === 'pass' ? 0.6 : 0.3) * near(Math.hypot(g.x - sub.x, g.y - sub.y)));
   // the small ones (fauna) make none at all
-  if (S.stage === 'dead') { const a = S.t - S.td; target = a < DRAG ? 0.8 : a < DRAG + 0.5 ? 1.4 : a < DRAG + 1.2 ? 0.55 : 0.3; }
+  if (S.stage === 'dead') { const a = S.t - S.td; target = a < DRAG + 0.3 ? 1 : a < DRAG + 1 ? 0.55 : 0.3; }
   if (S.stage === 'quit') target = S.intf;
   if (S.stage === 'end') target = 0;
   S.intf += (target - S.intf) * (1 - Math.exp(-4 * dt));
@@ -2455,7 +2451,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b37';
+const BUILD = 'b38';
 const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -2731,13 +2727,11 @@ function counter(k) {
   const ma = S.stage === 'play' && !S.got ? 0.35 * Math.min(1, Math.max(0, (S.t - S.tp - introEnd() + 0.6) / 0.6)) : 0;
   if (ma > 0) { g.fillStyle = `rgba(${INK},${ma})`; g.fillText(missionLine(), 42 * k, 62 * k); }
 }
-// the craft as it is taken: turned over and over, faster as it goes, flickering
+// the craft as it is taken: the plain mark, going faint
 function takenCraft(k) {
-  const a = S.t - S.td, x = S.sx, y = S.sy, r = 4.5 * k, rt = (S.drag ? S.drag.w : 1) * a * a * 2.2, c = Math.cos(rt), s = Math.sin(rt);
-  g.strokeStyle = `rgba(${INK},${(0.55 + 0.4 * Math.random()) * (1 - 0.45 * Math.min(1, a / DRAG))})`; g.lineWidth = Math.max(1.2, 1.4 * k);
-  g.beginPath();
-  [[-r * 1.5, 0], [0, -r], [r * 1.5, 0], [0, r]].forEach(([u, v], i) => { const px = x + u * c - v * s, py = y + u * s + v * c; i ? g.lineTo(px, py) : g.moveTo(px, py); });
-  g.closePath(); g.stroke();
+  const a = S.t - S.td, x = S.sx, y = S.sy, r = 4.5 * k;
+  g.strokeStyle = `rgba(${INK},${0.95 - 0.5 * Math.min(1, a / DRAG)})`; g.lineWidth = Math.max(1.2, 1.4 * k);
+  g.beginPath(); g.moveTo(x - r * 1.5, y); g.lineTo(x, y - r); g.lineTo(x + r * 1.5, y); g.lineTo(x, y + r); g.closePath(); g.stroke();
 }
 function craft(k) {
   const x = S.sx, y = S.sy, r = 4.5 * k;
@@ -2796,7 +2790,7 @@ function hint(W, H, k, box) {
   });
 }
 function dead(W, H, k) {
-  const at = S.t - S.td - (DRAG - 0.55), a = Math.min(1, Math.max(0, (at - 1.1) / 0.5));   // the pull, the snow, then the log
+  const at = S.t - S.td - DRAG, a = Math.min(1, Math.max(0, (at - 1.1) / 0.5));   // timed from the cut
   if (a <= 0) return;
   const cl = condLines(W, H, k), ch = cl.length * 18 * k;
   const L = resBox(W, H, k, 100 * k + ch), T = L.T, cx = L.cx;
@@ -3414,17 +3408,13 @@ const sfx = (() => {
       s.connect(lp); env(lp, t, 0.003, 0.5 * v, 0.18, [M, wet]); s.start(t); s.stop(t + 0.3);
       o.frequency.value = 96; env(o, t, 0.003, 0.2 * v, 0.25, [M, wet]); o.start(t); o.stop(t + 0.35);
     },
-    // taken: a blow to the hull, the hull straining, the water rushing past faster and faster, for d s
+    // taken: a blow to the hull, and the water rushing past for d s
     seize(d) {
       if (!A) return; const t = A.currentTime;
-      this.thud(1.3, true);
-      const bp = filt('bandpass', 700, 3), gn = A.createGain();
-      for (const f of [96, 101.5]) { const o = A.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * 0.55, t + d); o.connect(bp); o.start(t); o.stop(t + d + 0.1); }
-      gn.gain.setValueAtTime(0.0001, t); gn.gain.exponentialRampToValueAtTime(0.16, t + 0.25); gn.gain.setValueAtTime(0.16, t + d - 0.05); gn.gain.linearRampToValueAtTime(0, t + d);
-      bp.connect(gn); gn.connect(Mo);
+      this.thud(1);
       const s = src(white, true), wb = filt('bandpass', 300, 0.7), wg = A.createGain();
       wb.frequency.setValueAtTime(300, t); wb.frequency.exponentialRampToValueAtTime(1600, t + d);
-      wg.gain.setValueAtTime(0.0001, t); wg.gain.exponentialRampToValueAtTime(0.3, t + d); wg.gain.linearRampToValueAtTime(0, t + d + 0.03);
+      wg.gain.setValueAtTime(0.0001, t); wg.gain.exponentialRampToValueAtTime(0.2, t + d); wg.gain.linearRampToValueAtTime(0, t + d + 0.03);
       s.connect(wb); wb.connect(wg); wg.connect(Mo); s.start(t); s.stop(t + d + 0.1);
     },
     // given up: static, louder and thicker for d s, and cut off dead
@@ -3513,7 +3503,7 @@ function press() {
     return true;
   }
   if (S.stage === 'title') { if (S.t - S.tp > 0.5) { S.fromT = true; beginDive(); } return true; }
-  if (S.stage === 'dead' || S.stage === 'end') { if (!S.off && S.t - S.td > (S.stage === 'end' ? 3 : 1.8 + DRAG - 0.55)) { S.off = S.t; sfx.off(); } return true; }
+  if (S.stage === 'dead' || S.stage === 'end') { if (!S.off && S.t - S.td > (S.stage === 'end' ? 3 : 1.8 + DRAG)) { S.off = S.t; sfx.off(); } return true; }
   return S.stage !== 'play';
 }
 wrap.addEventListener('pointerdown', e => {
