@@ -30,6 +30,11 @@ body{color-scheme:dark;touch-action:none;user-select:none;-webkit-user-select:no
 'use strict';
 const TAU = Math.PI * 2;
 const DEBUG = /[?&]debug/.test(location.search);
+// the language, Korean or English: chosen on the main screen and kept; till then, the device's own
+let LANG = (() => { try { const v = localStorage.getItem('simhae-lang'); if (v === 'ko' || v === 'en') return v; } catch (e) {} return /^ko/i.test(navigator.language || '') ? 'ko' : 'en'; })();
+const say = (ko, en) => LANG === 'en' ? en : ko;
+// a table of names, each [Korean, English], read in the language of the moment
+const tr = o => { const r = {}; for (const k in o) Object.defineProperty(r, k, { enumerable: true, get: () => say(...o[k]) }); return r; };
 const C = {
   view: 50,                 // meters across the shorter screen side
   subR: 1.1, acc: 7.5, drag: 1.5, vmax: 4.6, bumpV: 1.1,
@@ -415,31 +420,32 @@ function los(ax, ay, bx, by) {
 
 /* ---------- things down there: identified by echo, logged by number ---------- */
 const KIND = {
-  vent: { name: '열수구', r: 3.6, clr: 1.2, base: 3.6 },
-  chimney: { name: '굴뚝', r: 8, clr: 1.4, base: 7.8 },
-  pillars: { name: '기둥열', r: 5.6, clr: 1.2, base: 3.4 },
-  frame: { name: '구조물', r: 5, clr: 5.2, base: 2.95 },
-  ring: { name: '고리', r: 4.4, clr: 4.6, base: 4.2 },
-  cable: { name: '케이블', r: 10, clr: 1.2 },
-  claw: { name: '긁힌 자국', r: 5, clr: 0 },
-  wreck: { name: '탐사정 잔해', r: 4.2, clr: 1.4, base: 2.6, wall: true },
-  giant: { name: '대형 생물', r: 5, clr: 0 },
-  bell: { name: '부유체', r: 6, clr: 0 },
-  ghost: { name: '식별 불가', r: 1.8, clr: 2.4 },
-  cache: { name: '상자', r: 1.3, clr: 1.0, base: 1.0 },
-  sos: { name: '구조 부표', r: 1.3, clr: 0 },
-  tow: { name: '조난정', r: 1.6, clr: 0 },
+  vent: { name: '열수구', en: 'vent', r: 3.6, clr: 1.2, base: 3.6 },
+  chimney: { name: '굴뚝', en: 'chimney', r: 8, clr: 1.4, base: 7.8 },
+  pillars: { name: '기둥열', en: 'pillars', r: 5.6, clr: 1.2, base: 3.4 },
+  frame: { name: '구조물', en: 'structure', r: 5, clr: 5.2, base: 2.95 },
+  ring: { name: '고리', en: 'ring', r: 4.4, clr: 4.6, base: 4.2 },
+  cable: { name: '케이블', en: 'cable', r: 10, clr: 1.2 },
+  claw: { name: '긁힌 자국', en: 'claw marks', r: 5, clr: 0 },
+  wreck: { name: '탐사정 잔해', en: 'probe wreck', r: 4.2, clr: 1.4, base: 2.6, wall: true },
+  giant: { name: '대형 생물', en: 'large creature', r: 5, clr: 0 },
+  bell: { name: '부유체', en: 'drifter', r: 6, clr: 0 },
+  ghost: { name: '식별 불가', en: 'unidentified', r: 1.8, clr: 2.4 },
+  cache: { name: '상자', en: 'box', r: 1.3, clr: 1.0, base: 1.0 },
+  sos: { name: '구조 부표', en: 'rescue buoy', r: 1.3, clr: 0 },
+  tow: { name: '조난정', en: 'stranded craft', r: 1.6, clr: 0 },
   // a secret: something very large that goes by (see the secrets section)
-  pass: { name: '지나가는 것', r: 7, clr: 0 },
-  column: { name: '쓰러진 기둥', r: 5, clr: 0.6, base: 0.95 },
-  steps: { name: '계단', r: 6, clr: 1.2, base: 2.65 },
-  skull: { name: '두개골', r: 5.4, clr: 1.4, base: 2.65 },
-  spine: { name: '등뼈', r: 6.8, clr: 1.2, base: 2.4 },
-  eggs: { name: '알 무더기', r: 4.2, clr: 1.2, base: 2.05 },
+  pass: { name: '지나가는 것', en: 'something passing', r: 7, clr: 0 },
+  column: { name: '쓰러진 기둥', en: 'fallen column', r: 5, clr: 0.6, base: 0.95 },
+  steps: { name: '계단', en: 'steps', r: 6, clr: 1.2, base: 2.65 },
+  skull: { name: '두개골', en: 'skull', r: 5.4, clr: 1.4, base: 2.65 },
+  spine: { name: '등뼈', en: 'spine', r: 6.8, clr: 1.2, base: 2.4 },
+  eggs: { name: '알 무더기', en: 'egg mass', r: 4.2, clr: 1.2, base: 2.05 },
   // the small ones that live here (see fauna): never placed as things
-  school: { name: '어군', r: 5.5, clr: 0 },
-  ray: { name: '바닥 생물', r: 3.4, clr: 0 },
+  school: { name: '어군', en: 'school', r: 5.5, clr: 0 },
+  ray: { name: '바닥 생물', en: 'bottom dweller', r: 3.4, clr: 0 },
 };
+for (const k in KIND) { const v = KIND[k], ko = v.name; Object.defineProperty(v, 'name', { get: () => say(ko, v.en) }); }
 // what each ground has to show, shallow, middle and deep
 const SETS = {
   rock: [['pillars', 'vent', 'cable'], ['pillars', 'frame', 'ring', 'cable', 'column'], ['frame', 'ring', 'wreck', 'wreck', 'steps']],
@@ -453,7 +459,7 @@ const FALLB = { rock: 'vent', vent: 'vent', silt: 'claw', basalt: 'pillars', bon
 let things = [], nearC = [], giants = [], fauna = [], faunaAt = 30, nextC = 30, giantAt = 70, ids = 0, crng = rng(1), log = [], SRCW = null, B = null;
 const pad2 = n => String(Math.max(0, n | 0)).padStart(2, '0');
 // what is left of an earlier dive goes by that dive's number; so does the one that is not there, once it is known
-const thingName = c => c.prev != null ? '잠수 ' + pad2(c.prev) + (c.kind === 'cache' ? ' 상자' : '') : c.self ? '잠수 ' + pad2(S.dive) : KIND[c.kind].name;
+const thingName = c => c.prev != null ? say('잠수 ', 'dive ') + pad2(c.prev) + (c.kind === 'cache' ? say(' 상자', ' box') : '') : c.self ? say('잠수 ', 'dive ') + pad2(S.dive) : KIND[c.kind].name;
 // earlier dives: where each one ended, and where a box was left behind
 let past = [];
 try { past = JSON.parse(localStorage.getItem('simhae-past') || '[]').filter(p => p && isFinite(p.y)); } catch (e) { past = []; }
@@ -1034,9 +1040,9 @@ const faunaPts = c => c.kind === 'ray' ? rayPts(c) : c.fish.map(q => [q.x, q.y])
 // The moment it is taken the thing below knows: it roars, the water shakes, and it comes.
 // SIG: what calls this dive. TOW: the craft to be towed
 let SIG = [], TOW = null;
-const MN = { get: '회수', save: '구조' };
+const MN = tr({ get: ['회수', 'retrieve'], save: ['구조', 'rescue'] });
 function missionLine() {
-  return MN[MIS] + (FK ? ' · 신호 ' + ['', '', '둘', '셋'][FK + 1] + ' 중 하나' : '');
+  return MN[MIS] + (FK ? say(' · 신호 ' + ['', '', '둘', '셋'][FK + 1] + ' 중 하나', ' · one of ' + ['', '', 'two', 'three'][FK + 1] + ' signals') : '');
 }
 function setupMission() {
   SIG = []; TOW = null;
@@ -1214,8 +1220,10 @@ function towStep(dt) {
   }
 }
 // what this dive turned out to be, by name; a name never met before is marked once
-const CN = { fork: '갈래 해구', rooms: '큰 방', slope: '비탈 갱도', abyss: '열린 심연', canyon: '좁은 협곡', maze: '동굴 미로', vent: '열수 지대', silt: '퇴적층', basalt: '주상 절리', bone: '뼈 무덤',
-  fast: '빠른 것', keen: '귀 밝은 것', pair: '두 마리', still: '숨죽인 것', guard: '지키는 것', mimic: '흉내 내는 것', cur: '해류', rock: '낙석', sos: '구조 신호', fake: '가짜 신호' };
+const CN = tr({ fork: ['갈래 해구', 'forked trench'], rooms: ['큰 방', 'great chambers'], slope: ['비탈 갱도', 'sloping shaft'], abyss: ['열린 심연', 'open abyss'],
+  canyon: ['좁은 협곡', 'narrow canyon'], maze: ['동굴 미로', 'cave maze'], vent: ['열수 지대', 'vent field'], silt: ['퇴적층', 'silt beds'], basalt: ['주상 절리', 'basalt columns'], bone: ['뼈 무덤', 'boneyard'],
+  fast: ['빠른 것', 'the quick one'], keen: ['귀 밝은 것', 'the keen-eared one'], pair: ['두 마리', 'the pair'], still: ['숨죽인 것', 'the still one'], guard: ['지키는 것', 'the warden'], mimic: ['흉내 내는 것', 'the mimic'],
+  cur: ['해류', 'current'], rock: ['낙석', 'rockfall'], sos: ['구조 신호', 'distress signal'], fake: ['가짜 신호', 'false signal'] });
 let seen = new Set();
 try { seen = new Set(JSON.parse(localStorage.getItem('simhae-seen') || '[]')); } catch (e) {}
 function noteSeen() {
@@ -1398,7 +1406,7 @@ function callAt(x, y, delay) {
 //   pass:   keep still long enough, deep enough, before the box, and something very large goes by
 // Held still within 70 m of a hidden one (the slit, the crack, the room), the listening ring shows a faint something
 // from there, and a thin whistle comes from that side. The ribs and the wall are found by pinging twice beside them.
-const SK = { ribs: '갈비뼈', wall: '곧은 벽', hollow: '빈 공동', under: '바닥 밑', ear: '대답', pass: '지나가는 것', self: '겹친 나' };
+const SK = tr({ ribs: ['갈비뼈', 'ribs'], wall: ['곧은 벽', 'straight wall'], hollow: ['빈 공동', 'hollow'], under: ['바닥 밑', 'beneath the floor'], ear: ['대답', 'an answer'], pass: ['지나가는 것', 'something passing'], self: ['겹친 나', 'my double'] });
 const PLACES = ['ribs', 'wall', 'hollow', 'under'];
 const NSEC = Object.keys(SK).length;
 let FOUND = new Set(), notes = [];
@@ -1670,7 +1678,7 @@ function found(s, note) {
   s.got = true; S.found.push(s.k);
   if (!FOUND.has(s.k)) { S.newF.add(s.k); FOUND.add(s.k); try { localStorage.setItem('simhae-found', JSON.stringify([...FOUND])); } catch (e) {} }
   sfx.found();
-  if (note) notes.push({ t: S.t, txt: '발견 · ' + SK[s.k] });
+  if (note) notes.push({ t: S.t, txt: say('발견 · ', 'found · ') + SK[s.k] });
 }
 function secStep() {
   S.inEcho = SEC.some(s => s.k === 'hollow' && s.inside(sub.x, sub.y, 0));
@@ -2486,8 +2494,8 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b43';
-const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
+const BUILD = 'b44';
+const report = m => { if (errBox.textContent) return; errBox.textContent = say('오류', 'error') + ' (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
 let SW = 2, SH = 2, GLW = 2, GLH = 2;
@@ -2625,9 +2633,9 @@ function pauseDraw(W, H, k) {
   g.fillStyle = 'rgba(0,0,0,0.8)'; g.fillRect(0, 0, W, H);
   const K = pauseKeys(), s = K.s * k, cx = W / 2, ty = (K.c - 110 * K.s) * k;
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillStyle = `rgba(${INK},0.95)`; g.font = `700 ${Math.round(30 * k)}px ${KOR}`; g.fillText('일시정지', cx, ty);
+  g.fillStyle = `rgba(${INK},0.95)`; g.font = `700 ${Math.round(30 * k)}px ${KOR}`; g.fillText(say('일시정지', 'PAUSED'), cx, ty);
   g.fillStyle = `rgba(${INK},0.6)`; g.font = `${Math.round(16 * k)}px ${KOR}`;
-  g.fillText('잠수 ' + pad2(S.dive) + ' · ' + pad(sub.y) + ' m · 접촉 ' + pad2(ids), cx, ty + 40 * s);
+  g.fillText(say('잠수 ', 'dive ') + pad2(S.dive) + ' · ' + pad(sub.y) + ' m · ' + say('접촉 ', 'contact ') + pad2(ids), cx, ty + 40 * s);
   g.lineWidth = Math.max(1.2, 1.5 * k);
   const held = keys.has('q') || [...ptrs.values()].some(p => p.role === 'quit');
   [K.go, K.quit].forEach(([bx, by], i) => {
@@ -2635,8 +2643,8 @@ function pauseDraw(W, H, k) {
     if (i && held) { g.fillStyle = `rgba(${INK},0.05)`; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); }
     g.lineWidth = Math.max(1.2, 1.5 * k); g.strokeStyle = `rgba(${INK},${i ? (S.ph > 0 ? 0.2 : 0.4) : 0.55})`; g.beginPath(); g.arc(x, y, r, 0, TAU); g.stroke();
     if (i && S.ph > 0) { g.lineWidth = Math.max(3, 4 * k); g.strokeStyle = `rgba(${INK},0.95)`; g.beginPath(); g.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + TAU * Math.min(1, S.ph)); g.stroke(); }
-    g.fillStyle = `rgba(${INK},${i ? 0.7 : 0.85})`; g.font = `${Math.round(17 * s)}px ${KOR}`; g.fillText(i ? '포기' : '계속', x, y);
-    if (!S.touch) { g.fillStyle = `rgba(${INK},0.4)`; g.font = `${Math.round(12 * k)}px ${KOR}`; g.fillText(i ? 'Q 길게' : 'Esc', x, y + r + 16 * k); }
+    g.fillStyle = `rgba(${INK},${i ? 0.7 : 0.85})`; g.font = `${Math.round(17 * s)}px ${KOR}`; g.fillText(i ? say('포기', 'Abort') : say('계속', 'Resume'), x, y);
+    if (!S.touch) { g.fillStyle = `rgba(${INK},0.4)`; g.font = `${Math.round(12 * k)}px ${KOR}`; g.fillText(i ? say('Q 길게', 'hold Q') : 'Esc', x, y + r + 16 * k); }
   });
 }
 // the touch pads: faint while idle, brighter under a thumb. They stand still on the glass, so the afterglow piles
@@ -2656,14 +2664,14 @@ function padsDraw(k) {
   if (S.t - (S.pt || -9) < 0.18) { g.fillStyle = `rgba(${INK},0.06)`; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); }
   g.strokeStyle = `rgba(${INK},${ready ? 0.55 : 0.18})`; g.beginPath(); g.arc(x, y, r, 0, TAU); g.stroke();
   if (!ready) { g.strokeStyle = `rgba(${INK},0.6)`; g.beginPath(); g.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + TAU * (1 - S.cd / C.cd)); g.stroke(); }
-  g.font = `${Math.round(17 * s)}px ${KOR}`; g.fillStyle = `rgba(${INK},${ready ? 0.8 : 0.3})`; g.fillText('핑', x, y);
+  g.font = `${Math.round(17 * s)}px ${KOR}`; g.fillStyle = `rgba(${INK},${ready ? 0.8 : 0.3})`; g.fillText(say('핑', 'PING'), x, y);
   // let go: only while the box is carried; held, it fills, and at full the box is down
   if (S.carry) {
     const x2 = L.dx * k, y2 = L.dy * k, r2 = L.dr * k, held = live.some(p => p.role === 'drop');
     if (held) { g.fillStyle = `rgba(${INK},0.03)`; g.beginPath(); g.arc(x2, y2, r2, 0, TAU); g.fill(); }
     g.strokeStyle = `rgba(${INK},0.4)`; g.beginPath(); g.arc(x2, y2, r2, 0, TAU); g.stroke();
     if (S.dh > 0) { g.strokeStyle = `rgba(${INK},0.9)`; g.beginPath(); g.arc(x2, y2, r2, -Math.PI / 2, -Math.PI / 2 + TAU * Math.min(1, S.dh)); g.stroke(); }
-    g.font = `${Math.round(14 * s)}px ${KOR}`; g.fillStyle = `rgba(${INK},0.7)`; g.fillText('놓기', x2, y2);
+    g.font = `${Math.round(14 * s)}px ${KOR}`; g.fillStyle = `rgba(${INK},0.7)`; g.fillText(say('놓기', 'DROP'), x2, y2);
   }
 }
 // what was just found, said once over the craft
@@ -2696,7 +2704,7 @@ function marks(X, Y, k, ppm) {
     for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { g.moveTo(x + sx * s, y + sy * (s - e)); g.lineTo(x + sx * s, y + sy * s); g.lineTo(x + sx * (s - e), y + sy * s); }
     g.stroke();
     g.fillStyle = `rgba(${INK},${a * 0.85})`; g.font = `${Math.round(13 * k)}px ${KOR}`; g.textAlign = 'left'; g.textBaseline = 'bottom';
-    const txt = c.id ? '접촉 ' + pad2(c.id) + ' · ' + thingName(c) : c.kind === 'ghost' ? KIND.ghost.name : '';
+    const txt = c.id ? say('접촉 ', 'contact ') + pad2(c.id) + ' · ' + thingName(c) : c.kind === 'ghost' ? KIND.ghost.name : '';
     const tw = g.measureText(txt).width;
     let lx = Math.max(40 * k, Math.min(x - s, SW - 52 * k - tw)), ly = y - s - 4 * k;
     if (txt && lx + tw > tagX && ly > tagY - 14 * k && ly - 15 * k < tagY + 14 * k) {
@@ -2758,7 +2766,7 @@ function listenRing(k) {
 function counter(k) {
   if (S.stage === 'standby') return;
   g.fillStyle = `rgba(${INK},0.55)`; g.font = `${Math.round(15 * k)}px ${KOR}`; g.textAlign = 'left'; g.textBaseline = 'top';
-  g.fillText('접촉 ' + pad2(ids), 42 * k, 40 * k);
+  g.fillText(say('접촉 ', 'contact ') + pad2(ids), 42 * k, 40 * k);
   const ma = S.stage === 'play' && !S.got ? 0.35 * Math.min(1, Math.max(0, (S.t - S.tp - introEnd() + 0.6) / 0.6)) : 0;
   if (ma > 0) { g.fillStyle = `rgba(${INK},${ma})`; g.fillText(missionLine(), 42 * k, 62 * k); }
 }
@@ -2812,9 +2820,10 @@ function tape(W, H, k, ppm, Y, oy) {
 function hint(W, H, k, box) {
   const coarse = S.touch, a = box ? Math.min(1, (S.t - S.hintT - 0.8) / 0.6, (7 - (S.t - S.hintT)) / 0.8) * 0.75 : Math.min(1, (S.t - S.tp - 1) / 0.6) * 0.75;
   if (a <= 0) return;
-  const dk = coarse ? '놓기 버튼 길게' : 'Q 누르고 있기';
-  const rows = box ? [['▲', '귀환'], [dk, '놓기']]
-    : coarse ? [['오른쪽 탭', '핑'], ['왼쪽 끌기', '이동'], ['멈춰 있기', '듣기']] : [['스페이스 · 클릭', '핑'], ['WASD · 누르고 있기', '이동'], ['멈춰 있기', '듣기']];
+  const dk = coarse ? say('놓기 버튼 길게', 'hold DROP') : say('Q 누르고 있기', 'hold Q');
+  const rows = box ? [['▲', say('귀환', 'return')], [dk, say('놓기', 'drop')]]
+    : coarse ? [[say('오른쪽 탭', 'tap right'), say('핑', 'ping')], [say('왼쪽 끌기', 'drag left'), say('이동', 'move')], [say('멈춰 있기', 'stay still'), say('듣기', 'listen')]]
+    : [[say('스페이스 · 클릭', 'space · click'), say('핑', 'ping')], [say('WASD · 누르고 있기', 'hold WASD'), say('이동', 'move')], [say('멈춰 있기', 'stay still'), say('듣기', 'listen')]];
   g.font = `${Math.round(15 * k)}px ${KOR}`; g.textBaseline = 'middle';
   rows.forEach(([key, act], i) => {
     // on a tall touch screen the stick and the ping button fill the bottom, so the words go above the stick;
@@ -2830,27 +2839,33 @@ function dead(W, H, k) {
   const cl = condLines(W, H, k), ch = cl.length * 18 * k;
   const L = resBox(W, H, k, 100 * k + ch), T = L.T, cx = L.cx;
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillStyle = `rgba(${INK},${a})`; g.font = `700 ${Math.round(30 * k)}px ${KOR}`; g.fillText('신호 끊김', cx, T);
-  g.font = `${Math.round(20 * k)}px ${KOR}`; g.fillText('잠수 ' + pad2(S.dive) + ' · ' + pad(S.maxD) + ' m · 접촉 ' + pad2(ids), cx, T + 46 * k);
+  g.fillStyle = `rgba(${INK},${a})`; g.font = `700 ${Math.round(30 * k)}px ${KOR}`; g.fillText(say('신호 끊김', 'SIGNAL LOST'), cx, T);
+  g.font = `${Math.round(20 * k)}px ${KOR}`; g.fillText(say('잠수 ', 'dive ') + pad2(S.dive) + ' · ' + pad(S.maxD) + ' m · ' + say('접촉 ', 'contact ') + pad2(ids), cx, T + 46 * k);
   condDraw(cl, cx, T + 72 * k, k, a);
   g.fillStyle = `rgba(${INK},${a * 0.5})`; g.font = `${Math.round(14 * k)}px ${KOR}`; g.textAlign = 'center';
-  g.fillText('기록 ' + pad(S.best) + ' m · 접촉 ' + pad2(S.bestC || 0), cx, T + 80 * k + ch);
+  g.fillText(say('기록 ', 'best ') + pad(S.best) + ' m · ' + say('접촉 ', 'contact ') + pad2(S.bestC || 0), cx, T + 80 * k + ch);
   route(L.P, k, a, at);
   if (at > 1.8) again(cx, H, k);
 }
 // the dive's character, its temper and its happenings, as met; new ones marked
 function condLines(W, H, k) {
   g.font = `${Math.round(13 * k)}px ${KOR}`;
-  const parts = Object.keys(CN).filter(c => S.met && S.met.has(c)).map(c => CN[c] + (S.newC && S.newC.has(c) ? ' (처음)' : ''));
+  const parts = Object.keys(CN).filter(c => S.met && S.met.has(c)).map(c => CN[c] + (S.newC && S.newC.has(c) ? say(' (처음)', ' (new)') : ''));
   const maxW = (wide(W, H) ? W * 0.5 : W) - 90 * k, out = [];
+  // one line, or two with the names shared out evenly; if two are still too wide (English runs longer than
+  // Korean), each line filled as far as the width goes
   const fit = ps => {
     if (!ps.length) return;
-    const one = ps.join(' · '), h = Math.ceil(ps.length / 2);
-    if (g.measureText(one).width <= maxW) out.push(one); else out.push(ps.slice(0, h).join(' · '), ps.slice(h).join(' · '));
+    const one = ps.join(' · '), h = Math.ceil(ps.length / 2), two = [ps.slice(0, h).join(' · '), ps.slice(h).join(' · ')];
+    if (g.measureText(one).width <= maxW) { out.push(one); return; }
+    if (two.every(l => g.measureText(l).width <= maxW)) { out.push(...two); return; }
+    let cur = '';
+    for (const p of ps) { const t = cur ? cur + ' · ' + p : p; if (cur && g.measureText(t).width > maxW) { out.push(cur); cur = p; } else cur = t; }
+    out.push(cur);
   };
   fit(parts);
   // secrets: how many of all, ever, then what this dive found
-  if (FOUND.size) fit(['발견 ' + pad2(FOUND.size) + ' / ' + pad2(NSEC), ...(S.found || []).map(c => SK[c] + (S.newF && S.newF.has(c) ? ' (처음)' : ''))]);
+  if (FOUND.size) fit([say('발견 ', 'found ') + pad2(FOUND.size) + ' / ' + pad2(NSEC), ...(S.found || []).map(c => SK[c] + (S.newF && S.newF.has(c) ? say(' (처음)', ' (new)') : ''))]);
   return out;
 }
 function condDraw(cl, cx, y, k, a) {
@@ -2860,12 +2875,14 @@ function condDraw(cl, cx, y, k, a) {
 function again(cx, H, k) {
   if ((S.t * 1.6) % 1 > 0.6) return;
   g.fillStyle = `rgba(${INK},0.7)`; g.font = `${Math.round(14 * k)}px ${KOR}`; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillText(tapWord() + ' 다시', cx, H - 70 * k);
+  g.fillText(act('다시', 'retry'), cx, H - 70 * k);
 }
 // result screens: the words in a block, and a panel for the path; side by side on a wide screen, stacked on a tall one
 const wide = (W, H) => W > H * 1.1;
 // a touch screen is tapped; with a mouse it is clicked
 const tapWord = () => S.touch ? '탭하여' : '클릭하여';
+// a prompt: 'tap to dive', in the language of the moment
+const act = (ko, en) => say(tapWord() + ' ' + ko, (S.touch ? 'tap' : 'click') + ' to ' + en);
 const resTop = (H, k) => Math.max(64 * k, H * 0.08) + 20 * k;
 function resBox(W, H, k, hb) {
   if (wide(W, H)) return { cx: W * 0.4, T: H / 2 - hb / 2 + 20 * k, P: { x: W * 0.66, y: H * 0.12, w: W * 0.22, h: H * 0.74 } };
@@ -2912,9 +2929,9 @@ function route(P, k, a, at) {
     const c = 5 * k;
     g.beginPath(); g.moveTo(ex - c, ey - c); g.lineTo(ex + c, ey + c); g.moveTo(ex - c, ey + c); g.lineTo(ex + c, ey - c); g.stroke();
     g.font = `${Math.round(14 * k)}px ${KOR}`; g.textBaseline = 'middle';
-    const right = ex + 12 * k + g.measureText('침몰').width < SW - 40 * k;
+    const sk = say('침몰', 'sunk'), right = ex + 12 * k + g.measureText(sk).width < SW - 40 * k;
     g.textAlign = right ? 'left' : 'right'; g.fillStyle = `rgba(${INK},${a})`;
-    g.fillText('침몰', right ? ex + 12 * k : ex - 12 * k, ey);
+    g.fillText(sk, right ? ex + 12 * k : ex - 12 * k, ey);
   } else {
     const r = 3.5 * k;
     g.beginPath(); g.moveTo(ex - r * 1.5, ey); g.lineTo(ex, ey - r); g.lineTo(ex + r * 1.5, ey); g.lineTo(ex, ey + r); g.closePath(); g.stroke();
@@ -2954,21 +2971,21 @@ function ending(W, H, k) {
   const L = resBox(W, H, k, hb), top = L.T, cx = L.cx;
   g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillStyle = `rgba(${INK},${a})`; g.font = `700 ${Math.round(30 * k)}px ${KOR}`;
-  g.fillText(won ? MN[MIS] : '생환', cx, top);
+  g.fillText(say(won ? MN[MIS] : '생환', won ? (MIS === 'save' ? 'RESCUED' : 'RETRIEVED') : 'RETURNED'), cx, top);
   g.font = `${Math.round(18 * k)}px ${KOR}`;
-  g.fillText('잠수 ' + pad2(S.dive) + ' · ' + pad(S.maxD) + ' m · 접촉 ' + pad2(ids), cx, top + 40 * k);
+  g.fillText(say('잠수 ', 'dive ') + pad2(S.dive) + ' · ' + pad(S.maxD) + ' m · ' + say('접촉 ', 'contact ') + pad2(ids), cx, top + 40 * k);
   condDraw(cl, cx, top + 66 * k, k, a);
   route(L.P, k, a, at);
   if (!logs) {
-    const why = won ? '조난정 인양 · 응답 없음' : MIS === 'save' ? (TOW && TOW.lost ? '조난정 잃음' : '조난정 두고 옴') : '회수한 기록 없음';
+    const why = won ? say('조난정 인양 · 응답 없음', 'craft raised · no answer') : MIS === 'save' ? (TOW && TOW.lost ? say('조난정 잃음', 'craft lost') : say('조난정 두고 옴', 'craft left behind')) : say('회수한 기록 없음', 'no record recovered');
     g.fillStyle = `rgba(${INK},${a * 0.5})`; g.font = `${Math.round(14 * k)}px ${KOR}`; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillText(why, cx, top + 72 * k + ch);
   } else {
     const c0 = cx - 12 * k, c1 = cx + 12 * k, y0 = top + 82 * k + ch, n0 = ids - rows.length;
     g.textBaseline = 'middle';
     g.font = `${Math.round(13 * k)}px ${KOR}`;
-    g.fillStyle = `rgba(${INK},${a * 0.45})`; g.textAlign = 'right'; g.fillText('기록', c0, y0);
-    g.textAlign = 'left'; g.fillText('회수한 기록', c1, y0);
+    g.fillStyle = `rgba(${INK},${a * 0.45})`; g.textAlign = 'right'; g.fillText(say('기록', 'log'), c0, y0);
+    g.textAlign = 'left'; g.fillText(say('회수한 기록', 'recovered log'), c1, y0);
     g.font = `${Math.round(14 * k)}px ${KOR}`;
     rows.forEach((nm, i) => {
       const line = String(n0 + i + 1).padStart(2, '0') + ' ' + nm, y = y0 + (i + 1.4) * lh;
@@ -2978,7 +2995,7 @@ function ending(W, H, k) {
     const tl = 2.2 + rows.length * 0.3 + 0.6;
     if (at > tl) {   // one more line than ours
       g.fillStyle = `rgba(${INK},${Math.random() < 0.25 ? 0.25 : 0.95})`; g.textAlign = 'left';
-      g.fillText(String(ids + 1).padStart(2, '0') + ' ' + (FOUND.has('self') ? '잠수 ' + pad2(S.dive) : KIND.ghost.name), c1, y0 + (rows.length + 1.4) * lh);
+      g.fillText(String(ids + 1).padStart(2, '0') + ' ' + (FOUND.has('self') ? say('잠수 ', 'dive ') + pad2(S.dive) : KIND.ghost.name), c1, y0 + (rows.length + 1.4) * lh);
     }
   }
   if (at > 3) again(cx, H, k);
@@ -2990,7 +3007,7 @@ function intro(W, H, k) {
   if (a <= 0) return;
   const y = Math.max(90 * k, S.sy - 150 * k);
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillStyle = `rgba(${INK},${a * 0.95})`; g.font = `700 ${Math.round(28 * k)}px ${KOR}`; g.fillText('잠수 ' + pad2(S.dive), W / 2, y);
+  g.fillStyle = `rgba(${INK},${a * 0.95})`; g.font = `700 ${Math.round(28 * k)}px ${KOR}`; g.fillText(say('잠수 ', 'DIVE ') + pad2(S.dive), W / 2, y);
   g.fillStyle = `rgba(${INK},${a * 0.7})`; g.font = `${Math.round(16 * k)}px ${KOR}`; g.fillText(missionLine(), W / 2, y + 36 * k);
 }
 // letters set apart, centred on x
@@ -3015,15 +3032,31 @@ function titleDraw(W, H, k) {
   const tw = spaced(T, W / 2, y, fs * 0.22);
   g.strokeStyle = `rgba(${INK},${0.3 * a})`; g.lineWidth = Math.max(1, k);
   g.beginPath(); g.moveTo(W / 2 - tw / 2, y + fs * 0.52); g.lineTo(W / 2 + tw / 2, y + fs * 0.52); g.stroke();
-  const rec = S.dive > 0 ? ['잠수 ' + pad2(S.dive), '기록 ' + pad(S.best) + ' m', FOUND.size ? '발견 ' + pad2(FOUND.size) + ' / ' + pad2(NSEC) : ''].filter(Boolean).join(' · ') : '';
+  const rec = S.dive > 0 ? [say('잠수 ', 'dive ') + pad2(S.dive), say('기록 ', 'best ') + pad(S.best) + ' m', FOUND.size ? say('발견 ', 'found ') + pad2(FOUND.size) + ' / ' + pad2(NSEC) : ''].filter(Boolean).join(' · ') : '';
   if (rec) { g.font = `${Math.round(15 * k)}px ${KOR}`; g.textAlign = 'center'; g.fillStyle = `rgba(${INK},${0.55 * a})`; g.fillText(rec, W / 2, y + fs * 0.52 + 26 * k); }
+  langDraw(k, a);
   g.fillStyle = `rgba(${INK},${0.25 * a})`; g.font = `${Math.round(14 * k)}px ${FIG}`; g.textAlign = 'right'; g.textBaseline = 'alphabetic';
   g.fillText(BUILD, W - 40 * k, H - 30 * k);
   if (S.stage !== 'title' || S.t - S.tp < 1.2 || (S.t * 1.2) % 1 > 0.62) return;
   g.fillStyle = `rgba(${INK},0.75)`; g.font = `${Math.round(16 * k)}px ${KOR}`; g.textAlign = 'left'; g.textBaseline = 'middle';
-  const txt = tapWord() + ' 잠수', pw = g.measureText(txt).width, x = W / 2 - pw / 2 + 9 * k, py = H - Math.max(90 * k, H * 0.12);
+  const txt = act('잠수', 'dive'), pw = g.measureText(txt).width, x = W / 2 - pw / 2 + 9 * k, py = H - Math.max(90 * k, H * 0.12);
   g.beginPath(); g.moveTo(x - 18 * k, py - 6 * k); g.lineTo(x - 8 * k, py); g.lineTo(x - 18 * k, py + 6 * k); g.closePath(); g.fill();
   g.fillText(txt, x, py);
+}
+// the language, top right of the main screen: both names, the one in use bright; a tap (click) on them changes it
+function langBtn() { return { x1: crt.clientWidth - 30, y: 48, w: 150 }; }
+const langHit = (x, y) => { const B = langBtn(); return x > B.x1 - B.w && x < B.x1 + 24 && Math.abs(y - B.y) < 26; };
+function langDraw(k, a) {
+  const B = langBtn(), y = B.y * k, en = 'English', sep = '  ·  ';
+  g.font = `${Math.round(15 * k)}px ${KOR}`; g.textAlign = 'right'; g.textBaseline = 'middle';
+  let x = B.x1 * k;
+  g.fillStyle = `rgba(${INK},${(LANG === 'en' ? 0.85 : 0.3) * a})`; g.fillText(en, x, y); x -= g.measureText(en).width;
+  g.fillStyle = `rgba(${INK},${0.3 * a})`; g.fillText(sep, x, y); x -= g.measureText(sep).width;
+  g.fillStyle = `rgba(${INK},${(LANG === 'ko' ? 0.85 : 0.3) * a})`; g.fillText('한국어', x, y);
+}
+function setLang(v, keep = true) {
+  LANG = v; if (keep) try { localStorage.setItem('simhae-lang', v); } catch (e) {}
+  document.documentElement.lang = v; crt.setAttribute('aria-label', say('소나 화면', 'sonar screen'));
 }
 // before anything: headphones, small, and why in a line
 function phones(W, H, k) {
@@ -3042,11 +3075,11 @@ function phones(W, H, k) {
   g.restore();
   const ty = cy + s * 0.8 + 56 * k;
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillStyle = `rgba(${INK},0.95)`; g.font = `700 ${Math.round(24 * k)}px ${KOR}`; g.fillText('헤드폰 권장', cx, ty);
-  g.fillStyle = `rgba(${INK},0.6)`; g.font = `${Math.round(15 * k)}px ${KOR}`; g.fillText('작은 소리가 중요한 게임', cx, ty + 34 * k);
+  g.fillStyle = `rgba(${INK},0.95)`; g.font = `700 ${Math.round(24 * k)}px ${KOR}`; g.fillText(say('헤드폰 권장', 'HEADPHONES RECOMMENDED'), cx, ty);
+  g.fillStyle = `rgba(${INK},0.6)`; g.font = `${Math.round(15 * k)}px ${KOR}`; g.fillText(say('작은 소리가 중요한 게임', 'small sounds matter here'), cx, ty + 34 * k);
   if (t < 1 || (S.t * 1.2) % 1 > 0.62) return;
   g.fillStyle = `rgba(${INK},0.75)`; g.font = `${Math.round(16 * k)}px ${KOR}`; g.textAlign = 'left';
-  const txt = tapWord() + ' 계속', pw = g.measureText(txt).width, x = W / 2 - pw / 2 + 9 * k, py = H - Math.max(90 * k, H * 0.12);
+  const txt = act('계속', 'continue'), pw = g.measureText(txt).width, x = W / 2 - pw / 2 + 9 * k, py = H - Math.max(90 * k, H * 0.12);
   g.beginPath(); g.moveTo(x - 18 * k, py - 6 * k); g.lineTo(x - 8 * k, py); g.lineTo(x - 18 * k, py + 6 * k); g.closePath(); g.fill();
   g.fillText(txt, x, py);
 }
@@ -3055,7 +3088,7 @@ function standby(W, H, k) {
   g.fillText(BUILD, W - 40 * k, H - 30 * k);
   if ((S.t * 1.2) % 1 > 0.62) return;
   g.fillStyle = `rgba(${INK},0.75)`; g.font = `${Math.round(16 * k)}px ${KOR}`; g.textAlign = 'left'; g.textBaseline = 'middle';
-  const txt = tapWord() + ' 전원', tw = g.measureText(txt).width, x = W / 2 - tw / 2 + 9 * k, y = H / 2;
+  const txt = act('전원', 'power on'), tw = g.measureText(txt).width, x = W / 2 - tw / 2 + 9 * k, y = H / 2;
   g.beginPath(); g.moveTo(x - 18 * k, y - 6 * k); g.lineTo(x - 8 * k, y); g.lineTo(x - 18 * k, y + 6 * k); g.closePath(); g.fill();
   g.fillText(txt, x, y);
 }
@@ -3152,7 +3185,7 @@ let ctx2 = null, ro = null;
 function fallback() {
   gl = null; INK = '255,176,0';
   const c2 = document.createElement('canvas');
-  c2.id = 'crt'; c2.tabIndex = 0; c2.setAttribute('aria-label', '소나 화면');
+  c2.id = 'crt'; c2.tabIndex = 0; c2.setAttribute('aria-label', say('소나 화면', 'sonar screen'));
   if (ro) ro.unobserve(crt);
   crt.replaceWith(c2); crt = c2; ctx2 = crt.getContext('2d');
   if (ro) ro.observe(crt);
@@ -3547,6 +3580,7 @@ wrap.addEventListener('pointerdown', e => {
   S.touch = e.pointerType !== 'mouse';   // whichever was used last: the pads show for touch, and go for a mouse
   const r = crt.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
   if (S.pause) { pausePress(x, y, e); return; }
+  if (S.stage === 'title' && langHit(x, y)) { sfx.init(); setLang(LANG === 'ko' ? 'en' : 'ko'); return; }
   if (press()) return;
   const P = pauseBtn();
   if (Math.hypot(x - P.x, y - P.y) < P.r + (S.touch ? 14 : 4)) { pause(); return; }
@@ -3590,6 +3624,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) { pau
 
 /* ---------- boot ---------- */
 function start(d) {
+  setLang(LANG, false);
   reset(d && d.seed, d && d.y ? d : null);
   if (d && d.best) S.best = Math.max(S.best, d.best);
   ro = new ResizeObserver(() => resize());
@@ -3607,7 +3642,7 @@ function start(d) {
   requestAnimationFrame(frame);
 }
 window.claude?.hot?.snapshot?.(() => ({ seed, x: sub.x, y: sub.y, best: S.best, b: beasts.map(b => [b.seg[0].x, b.seg[0].y]) }));
-window.__dive = { S, sub, cam, C, ping, sdThing, get CAVS() { return CAV; }, becho_dbg: () => becho, open, update, axis, fallback, get beasts() { return beasts; }, get pings() { return pings; }, get things() { return things; }, get giants() { return giants; }, get fauna() { return fauna; }, newFauna, stepFauna, rayPts, faunaPts, spook, ledge, floorAt, safeAt, get ids() { return ids; }, newGiant, spawnGhost, genThings, placeThing, KIND, take, drop, get SRCW() { return SRCW; }, nearC_dbg: () => nearC.map(c => c.kind + '@' + c.x.toFixed(1) + ',' + c.y.toFixed(1)).join(' '), get log() { return log; }, get B() { return B; }, finish, keys, reset, place, newBeast, ear, hist, earAdd, EARL, earName, get past() { return past; }, forget() { past = []; try { localStorage.removeItem('simhae-past'); } catch (e) {} }, remember, thingName, get EV() { return EV; }, get BTK() { return BTK; }, get BT() { return BT; }, get SITE() { return SITE; }, get VAR() { return VAR; }, get BIO() { return BIO; }, get MIS() { return MIS; }, get TB() { return TB; }, tubeAt, get SIG() { return SIG; }, get TOW() { return TOW; }, get CAV() { return CAV; }, get VO() { return VO; }, get clouds() { return clouds; }, huntStart, get FK() { return FK; }, missionLine, rockfall, wakeTrap, halfW, terrain, get SEC() { return SEC; }, sdWreck, sealed, get FOUND() { return FOUND; }, get notes() { return notes; }, found, secStep, cast, los, PLACES, pads, get ptrs() { return ptrs; }, pauseBtn, pauseKeys, pause, resume, die, giveUp, GATHER };
+window.__dive = { S, sub, cam, C, ping, sdThing, get CAVS() { return CAV; }, becho_dbg: () => becho, open, update, axis, fallback, get beasts() { return beasts; }, get pings() { return pings; }, get things() { return things; }, get giants() { return giants; }, get fauna() { return fauna; }, newFauna, stepFauna, rayPts, faunaPts, spook, ledge, floorAt, safeAt, get ids() { return ids; }, newGiant, spawnGhost, genThings, placeThing, KIND, take, drop, get SRCW() { return SRCW; }, nearC_dbg: () => nearC.map(c => c.kind + '@' + c.x.toFixed(1) + ',' + c.y.toFixed(1)).join(' '), get log() { return log; }, get B() { return B; }, finish, keys, reset, place, newBeast, ear, hist, earAdd, EARL, earName, get past() { return past; }, forget() { past = []; try { localStorage.removeItem('simhae-past'); } catch (e) {} }, remember, thingName, get EV() { return EV; }, get BTK() { return BTK; }, get BT() { return BT; }, get SITE() { return SITE; }, get VAR() { return VAR; }, get BIO() { return BIO; }, get MIS() { return MIS; }, get TB() { return TB; }, tubeAt, get SIG() { return SIG; }, get TOW() { return TOW; }, get CAV() { return CAV; }, get VO() { return VO; }, get clouds() { return clouds; }, huntStart, get FK() { return FK; }, missionLine, rockfall, wakeTrap, halfW, terrain, get SEC() { return SEC; }, sdWreck, sealed, get FOUND() { return FOUND; }, get notes() { return notes; }, found, secStep, cast, los, PLACES, pads, get ptrs() { return ptrs; }, pauseBtn, pauseKeys, pause, resume, die, giveUp, GATHER, setLang, get LANG() { return LANG; }, langBtn };
 window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
 }
 </script>
