@@ -1479,7 +1479,7 @@ const CN = tr({ fork: ['갈래 해구', 'forked trench'], rooms: ['큰 방', 'gr
   fast: ['빠른 것', 'the quick one'], keen: ['귀 밝은 것', 'the keen-eared one'], pair: ['두 마리', 'the pair'], still: ['숨죽인 것', 'the still one'], guard: ['지키는 것', 'the warden'], mimic: ['흉내 내는 것', 'the mimic'],
   cur: ['해류', 'current'], rock: ['낙석', 'rockfall'], sos: ['구조 신호', 'distress signal'], fake: ['가짜 신호', 'false signal'],
   hush: ['삼키는 굴', 'swallowing tunnel'], echo: ['메아리 굴', 'echo cave'], seep: ['거품 바닥', 'bubbling floor'], scrap: ['금속 잔해 밭', 'scrap field'],
-  stalks: ['관 숲', 'tube forest'], shadow: ['그림자', 'the shadow'], ahead: ['앞지르는 것', 'the one ahead'], dark: ['정전', 'blackout'],
+  stalks: ['관 숲', 'tube forest'], shadow: ['그림자', 'the shadow'], ahead: ['앞지르는 것', 'the one ahead'],
   fall: ['흙 쏟아짐', 'silt fall'], other: ['다른 잠수정', 'another craft'] });
 let seen = new Set();
 // the kinds ever identified, on any dive: heard again, on the ring, they go by their name (see earName)
@@ -1489,7 +1489,7 @@ try { seen = new Set(JSON.parse(localStorage.getItem('simhae-seen') || '[]')); }
 // what has been met, ever, of all there is, by kind (n / m on the main screen). The first dive's plain shaft, bare
 // rock and plain one are where everything starts, so they are not counted; the secrets come last
 const DISC = [['지형', 'terrain', ['fork', 'rooms', 'slope', 'abyss', 'canyon', 'maze', 'hush', 'echo']], ['바닥', 'seabed', ['vent', 'silt', 'basalt', 'bone', 'seep', 'scrap', 'stalks']],
-  ['무언가', 'things', ['fast', 'keen', 'pair', 'still', 'guard', 'mimic']], ['사건', 'events', ['cur', 'rock', 'sos', 'dark', 'fall', 'other']]];
+  ['무언가', 'things', ['fast', 'keen', 'pair', 'still', 'guard', 'mimic']], ['사건', 'events', ['cur', 'rock', 'sos', 'fall', 'other']]];
 const discParts = () => [...DISC.map(([ko, en, ks]) => say(ko, en) + ' ' + pad2(ks.filter(k => seen.has(k)).length) + ' / ' + pad2(ks.length)),
   say('발견', 'found') + ' ' + pad2(FOUND.size) + ' / ' + pad2(NSEC)];
 function noteSeen() {
@@ -1521,7 +1521,6 @@ function phaseStep() {
   boxStep();
   sosStep();
   otherStep();
-  darkStep();
   fallStep(S.dt);
   secStep();
   if (S.phase === 0 && sub.y > faunaAt) { faunaAt = sub.y + 40 + Math.random() * 30; newFauna(); }
@@ -1555,10 +1554,10 @@ function roll(f) {
   MIS = 'get';
   BTK = (f.bt && BTS[f.bt] ? f.bt : null) || (first ? 'normal' : pick([['normal', 3], ['fast', 2], ['keen', 2], ['pair', 2], ['still', 2], ['guard', 2], ['mimic', 2]])); BT = BTS[BTK];
   FK = BT.mimic ? 1 : 0;   // (no false signals: what sings our call is only ever the thing itself, in a pocket of its own)
-  EV = { cur: null, rock: null, sos: null, dark: null, fall: null, other: null }; SEC = [];
+  EV = { cur: null, rock: null, sos: null, fall: null, other: null }; SEC = [];
   world(r);
   let ev = f.ev;
-  const EVK = ['cur', 'rock', 'sos', 'dark', 'fall', 'other'];
+  const EVK = ['cur', 'rock', 'sos', 'fall', 'other'];
   if (!ev) { ev = EVK.filter(() => r() < 0.28).slice(0, 3); if (!ev.length && r() < 0.6) ev = [EVK[(r() * EVK.length) | 0]]; }
   // nothing happens in the void, at a branching, or in a room
   const avoid = y => (VO && y > VO.y0 - 30 && y < VO.y1 + 30) || ROOTS.some(q => Math.abs(q - y) < 34) || RMS.some(m => Math.abs(m.y - y) < m.b + 22) || halfW(y) > 18;
@@ -1574,8 +1573,6 @@ function roll(f) {
       EV.rock = { y, on: false, ax: a1, w, pts: [[a0, y - 18], [a0 + sd * (halfW(y - 18, sd) + 5), y - 11], [a1 + sd * (halfW(y, sd) + 13.5), y], [a2 + sd * (halfW(y + 18, sd) + 5), y + 11], [a2, y + 18]] };
     }
   }
-  // the scope goes dark for a while, once, at a depth: only what is heard is left
-  if (ev.includes('dark')) EV.dark = { y: 100 + r() * (SRC_Y - 190), on: false };
   if (ev.includes('fall')) {   // a stretch where silt pours down from above: a ping does not reach far through it
     let y = 0;
     const bad = y => (VO && y > VO.y0 - 30 && y < VO.y1 + 30) || ROOTS.some(q => Math.abs(q - y) < 20);
@@ -1663,14 +1660,6 @@ function otherStep() {
     E.c.y += E.c.vy * S.dt; E.y = E.c.y;
     if (terrain(E.c.x, E.c.y + 1.4) < 0) E.c.vy = 0;
   }
-}
-// the dark: the scope goes out for DARK s, all but the craft's own mark; sound goes on
-const DARK = 5;
-function darkStep() {
-  const E = EV.dark;
-  if (!E) return;
-  if (!E.on && Math.abs(sub.y - E.y) < 2) { E.on = true; S.dark = S.t + DARK; sfx.power(false); S.met.add('dark'); }
-  else if (E.on && !E.back && S.t >= S.dark) { E.back = true; sfx.power(true); }
 }
 // the silt fall: while the craft is in it a ping reaches FALLK of its usual way, and the grains go by on the glass
 const FALLK = 0.45;
@@ -2956,7 +2945,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b52';
+const BUILD = 'b53';
 const report = m => { if (errBox.textContent) return; errBox.textContent = say('오류', 'error') + ' (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -3115,10 +3104,6 @@ function draw() {
   if (!lost) marks(X, Y, k, ppm);
   for (const e of touches) { const b = Math.exp(-(S.t - e.t) / 0.5); g.fillStyle = `rgba(${INK},${b})`; g.fillRect(X(e.x) - dot / 2, Y(e.y) - dot / 2, dot, dot); }
   if (!lost) box(X, Y, k, ppm);
-  if (S.stage === 'play' && S.t < (S.dark || 0)) {   // gone dark: the scope out, a flicker as it comes back
-    const left = S.dark - S.t;
-    g.fillStyle = `rgba(0,0,0,${left < 0.5 && Math.random() < 0.5 ? 0.5 : 0.97})`; g.fillRect(0, 0, W, H);
-  }
   if (S.stage === 'play') { listenRing(k); craft(k); noteDraw(k); if (S.touch) padsDraw(k); if (!S.pause) pauseBtnDraw(k); }
   if (S.stage === 'title' || S.stage === 'quit') craft(k);
   if (S.stage === 'dead' && !lost) takenCraft(k);
