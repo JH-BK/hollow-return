@@ -2451,7 +2451,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b38';
+const BUILD = 'b39';
 const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -2570,7 +2570,7 @@ function draw() {
   if (S.stage === 'play') { listenRing(k); craft(k); noteDraw(k); if (S.touch) padsDraw(k); if (!S.pause) pauseBtnDraw(k); }
   if (S.stage === 'title' || S.stage === 'quit') craft(k);
   if (S.stage === 'dead' && !lost) takenCraft(k);
-  if ((S.stage === 'play' || S.stage === 'dead' || S.stage === 'power' || S.stage === 'quit') && !lost) { tape(W, H, k, ppm, Y, oy); counter(k); }
+  if ((S.stage === 'play' || S.stage === 'dead' || (S.stage === 'power' && S.next !== 'title') || S.stage === 'quit') && !lost) { tape(W, H, k, ppm, Y, oy); counter(k); }
   if (S.stage === 'title' || (S.stage === 'play' && S.fromT && S.t - S.tp < 0.7)) titleDraw(W, H, k);
   if (S.stage === 'play') intro(W, H, k);
   if (S.stage === 'play' && S.t - S.hintT < 7 && S.carry) hint(W, H, k, true);   // how to drop it: gone once it is dropped
