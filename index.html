@@ -1387,8 +1387,8 @@ function callAt(x, y, delay) {
 //   wall:   one side of the trench is a face, dead straight for over 100 m, with openings at even steps; one goes in deep
 //   hollow: behind a slit in the wall, a hollow wider than a ping reaches. A sound made in it rings on and goes no
 //           farther, and the thing will not come in
-//   under:  a crack in the cave floor, down to a low room that no sound gets into or out of; wrecks of our own shape
-//           pushed into its far ends
+//   under:  a crack in the cave floor, down to a hollow that no sound gets into or out of; off it three hiding places,
+//           each at its own height, each with a wreck of our own shape
 // and two that are done rather than found:
 //   ear:    in the room at the end of the wall's deep opening, keep still: something knocks. Ping as many times and it
 //           answers, nearer, and the thing goes off to it
@@ -1564,28 +1564,48 @@ function hollowAt(y, sd, r) {
   s.out = (x, yy, mg) => { const f = (1 + mg / b) / Math.max(q0(x, yy), 0.01); return [cx + (x - cx) * f, cy + (yy - cy) * f]; };
   return s;
 }
-// a crack in the cave floor across from the box, down to a long low room. No sound gets in or out of it: in it the
+// a crack in the cave floor across from the box, down to a hollow under it. No sound gets in or out of it: in it the
 // craft hears nothing from outside, and nothing outside hears the craft. The thing does not go into it, nor down the
-// crack; what was after the craft waits at the top (see sealIn). Toward the far ends, as far from the crack as they
-// could get, three wrecks of our own shape, long settled into the floor
+// crack; what was after the craft waits at the top (see sealIn). Off the hollow, three places to hide, each at its own
+// height: a low pocket on the far side, a shelf high on the near side, a pit in the floor. In each, one wreck of our own
+// shape, the way it got in: pushed to the end of the pocket, laid on the shelf, gone head first down the pit
 function underAt(sd2) {
-  const ax = axis(SRC_Y), px = ax - sd2 * 7.5, py = floorY(px) - 1, a = 38, b = 7.5, cx = ax - sd2 * 6, cy = SRC_Y + 36, fl = cy + 4.5;
-  const P = [[px, py], [px - sd2 * 2.5, SRC_Y + 12], [px + sd2 * 1.5, SRC_Y + 21], [px - sd2 * 1, cy - b + 1.5]];
-  const s = { k: 'under', hx: px, hy: py, mx: px, my: py - 4, way: P.concat([[P[3][0], cy]]), sy: SRC_Y, ey: fl, x0: cx - a - 4, x1: cx + a + 4, y0: py - 4, y1: fl + 4 };
-  s.wk = [[-27, 0.4, 0.1, 0], [-15.5, 0.15, -0.06, 1], [26.5, 0.45, -0.1, 0]].map(([u, sink, rt, v]) => {
-    const c = mkThing('wreck', cx + u, fl - 1.9 + sink, rt);
-    c.wv = v; c.mir = u > 0; return c;
-  });
+  const ax = axis(SRC_Y), px = ax - sd2 * 7.5, py = floorY(px) - 1, cx = ax - sd2 * 6, cy = SRC_Y + 32;
+  const P = [[px, py], [px - sd2 * 2.5, SRC_Y + 12], [px + sd2 * 1.5, SRC_Y + 19], [px - sd2 * 1, cy - 6.5]];
+  // rooms, each [x, y, half width, half height, its flat floor]: the hollow, the low pocket, the shelf. And the narrow
+  // ways into them, and the pit, each [from, to, how wide]
+  const E = [[cx, cy, 14, 8, cy + 5], [cx - sd2 * 27, cy + 0.2, 7.5, 5.6, cy + 4.3], [cx + sd2 * 25, cy - 8.6, 7, 5.4, cy - 4]];
+  const T = [[cx - sd2 * 12, cy + 2, cx - sd2 * 21, cy + 1.5, 2.6], [cx + sd2 * 11, cy - 4.5, cx + sd2 * 19, cy - 9.5, 2.4],
+    [cx + sd2 * 6, cy + 4, cx + sd2 * 7, cy + 10, 2.8], [cx + sd2 * 7, cy + 10, cx + sd2 * 7.5, cy + 15, 3.2]];
+  const room = (x, y) => {   // under 0 inside
+    let d = 99;
+    for (const [ex, ey, ea, eb, ef] of E) d = smin(d, Math.max((Math.hypot((x - ex) / ea, (y - ey) / eb) - 1) * eb, y - ef), 1.5);
+    for (const [x0, y0, x1, y1, r] of T) d = smin(d, dSeg(x, y, x0, y0, x1, y1) - r, 1.5);
+    return d - 0.45 * N(x * 0.09 + 5.5, y * 0.09 + 66.6) - 0.2 * N(x * 0.4 + 2.2, y * 0.4 + 0.5);
+  };
+  const s = { k: 'under', hx: px, hy: py, mx: px, my: py - 4, sy: SRC_Y, ey: cy + 19, x0: cx - 38, x1: cx + 38, y0: py - 4, y1: cy + 22 };
+  const w = (x, y, rot, v, mir) => { const c = mkThing('wreck', x, y, rot); c.wv = v; c.mir = mir; return c; }, pl = 6.5 / Math.hypot(1.5, 11);
+  s.wk = [
+    w(cx - sd2 * 27, cy + 4.3 - 2.1, sd2 * 0.04, 0, sd2 > 0),   // in the low pocket, its nose to the end wall
+    w(cx + sd2 * 25, cy - 4 - 2.1, -sd2 * 0.05, 1, sd2 < 0),   // laid on the shelf
+    w(cx + sd2 * (6 + 1.5 * pl), cy + 4 + 11 * pl, Math.atan2(11, sd2 * 1.5), 0, false),   // down the pit, head first
+  ];
   s.shape = (x, y, o) => {
-    const q = Math.hypot((x - cx) / a, (y - cy) / b) + 0.05 * N(x * 0.1 + 5.5, y * 0.1 + 66.6);
-    o = Math.max(o, Math.min((1 - q) * b, fl - y + 0.3 * N(x * 0.4 + 2.2, 0.5)));
+    o = Math.max(o, -room(x, y));
     for (let i = 0; i < 3; i++) o = Math.max(o, 1.75 + 0.3 * N(x * 0.3 + i * 7.7, y * 0.3) - dSeg(x, y, P[i][0], P[i][1], P[i + 1][0], P[i + 1][1]));
     return o;
   };
-  s.inside = (x, y, mg) => Math.hypot((x - cx) / a, (y - cy) / b) < 1 - mg / b && y < fl - mg;
-  // where the thing may not be: the room and a little round it, and the crack below its first bend
-  s.keep = (x, y) => s.inside(x, y, -3) || (y > P[1][1] && y < cy && Math.min(dSeg(x, y, P[1][0], P[1][1], P[2][0], P[2][1]), dSeg(x, y, P[2][0], P[2][1], P[3][0], P[3][1])) < 4);
+  s.inside = (x, y, mg) => room(x, y) < -mg;
+  // where the thing may not be: the hollow and a little round it, and the crack below its first bend
+  s.keep = (x, y) => room(x, y) < 3 || (y > P[1][1] && y < cy && Math.min(dSeg(x, y, P[1][0], P[1][1], P[2][0], P[2][1]), dSeg(x, y, P[2][0], P[2][1], P[3][0], P[3][1])) < 4);
   return s;
+}
+// the grid holds nothing below the deepest cave, and terrain() is solid rock where it holds nothing: a place dug
+// deeper than that gets empty cells, so that terrain() reaches its shape
+function cover(s) {
+  const G = GRID, i0 = Math.max(0, Math.floor(s.x0 / GC) - G.gx0), i1 = Math.min(G.nx - 1, Math.floor(s.x1 / GC) - G.gx0), j1 = Math.floor(s.y1 / GC) - G.gy0;
+  while (G.ny <= j1) { for (let i = 0; i < G.nx; i++) G.cells.push(undefined); G.ny++; }
+  for (let j = Math.max(0, Math.floor(s.y0 / GC) - G.gy0); j <= j1; j++) for (let i = i0; i <= i1; i++) G.cells[j * G.nx + i] ||= { s: [], m: [], c: [], p: [] };
 }
 function setupSecrets(sd2, force) {
   SEC = []; notes = []; S.found = []; S.newF = new Set(); S.inEcho = false; S.seal = false;
@@ -1807,7 +1827,7 @@ function reset(sd, at, force) {
   const wx = rc.x + sd2 * 4.5, slope = (rc.fl(wx + 2.5) - rc.fl(wx - 2.5)) / 5;
   SRCW = mkThing('wreck', wx, rc.fl(wx) - 1.9, Math.atan(slope) + sd2 * 0.1); SRCW.src = true; things.push(SRCW);
   setupSecrets(sd2, force && force.sec);
-  for (const s of SEC) if (s.wk) things.push(...s.wk);
+  for (const s of SEC) if (s.wk) { cover(s); things.push(...s.wk); }
   for (const p of past) placeThing(p.k === 'b' ? 'cache' : 'wreck', Math.max(18, Math.min(SRC_Y - 30, p.y)), 6, p);
   setupEvents();
   sideThings();
@@ -2378,7 +2398,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b33';
+const BUILD = 'b34';
 const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
