@@ -40,8 +40,8 @@ const C = {
   subR: 1.1, acc: 7.5, drag: 1.5, vmax: 4.6, bumpV: 1.1,
   ps: 42, range: 46, cd: 1.4, rays: 600, fade: 1.8, hold: 7, nzFar: 45,
   hearPing: 200, hearBump: 30, callSpeed: 55,
-  hunt: 9.0, chase: 3.3, drift: 2.2, roam: 1.0, search: 3.0, rockK: 0.5,
-  sense: 6, nearR: 20, catchR: 2.0, searchT: 18, searchR: 18, huntErr: 0.02, leash: 140, segN: 11, segGap: 1.25, jumpMin: 60,
+  hunt: 9.0, chase: 4.6, drift: 2.2, roam: 1.0, search: 3.0, rockK: 0.5,
+  senseMin: 3, senseMax: 12, nearR: 20, catchR: 2.0, searchT: 18, searchR: 18, huntErr: 0.02, leash: 140, segN: 11, segGap: 1.25, jumpMin: 60,
 };
 
 /* ---------- noise and the trench ---------- */
@@ -2078,11 +2078,13 @@ function reset(sd, at, force) {
 //      (near twice the craft flat out), true to the spot, and it casts about there long and wide (C.searchT s,
 //      C.searchR m): a ping is to be paid for. A faint sound (a knock on rock, what calls) brings it slowly. The
 //      engine makes none
-//   2. near (C.sense m, nothing between), it comes straight at the craft, sound or none, moving or held still
-//   3. coming at the craft it is always slower than the craft flat out; out of its sight for a moment, it loses the craft
-//      and casts about where it was last seen (so: get out of sight, then be quiet)
-// Its temper this dive differs from the plain one in one thing only. fast: quicker at everything (still slower than
-// the craft flat out). keen: hears everything farther. pair: two of them, smaller. still: does not wander; it waits
+//   2. near, nothing between, it comes straight at the craft, sound or none. How near is how fast the craft goes:
+//      C.senseMin m held still, up to C.senseMax m flat out (senseR)
+//   3. coming at the craft it is as quick as the craft flat out (the fast one quicker): it is not outrun, only lost.
+//      Out of that reach, or out of its sight, it goes to where it saw the craft last and casts about there (so: after
+//      a ping, go well off, and be still)
+// Its temper this dive differs from the plain one in one thing only. fast: quicker at everything (quicker than the
+// craft flat out). keen: hears everything farther. pair: two of them, smaller. still: does not wander; it waits
 // where it last heard something. guard: keeps to one ground, and hears only what is made there. mimic: while our call
 // sounds (till the box is taken) it keeps a place, at the end of a pocket off the way, and sings our call from there,
 // from a bait in our own craft's likeness hung off its head; the call, and its ring, all but the same (a little off;
@@ -2106,7 +2108,7 @@ function bait(b) {
 const BASE = { hunt: C.hunt, chase: C.chase, drift: C.drift, ear: 1, n: 1, segN: C.segN, scale: 1 };
 const BTS = {
   normal: { ...BASE },
-  fast: { ...BASE, hunt: 11.0, chase: 3.8, drift: 2.8, segN: 11, scale: 1.1, thick: 0.55, turn: 1.3 },
+  fast: { ...BASE, hunt: 11.0, chase: 5.4, drift: 2.8, segN: 11, scale: 1.1, thick: 0.55, turn: 1.3 },
   keen: { ...BASE, ear: 1.6, segN: 13, scale: 1.2 },
   pair: { ...BASE, n: 2, segN: 8, scale: 0.75 },
   still: { ...BASE, still: true, segN: 9, thick: 1.3 },
@@ -2217,13 +2219,15 @@ function hear(x, y, rad, loud, soft, v, nojump) {
     b.mode = soft ? 'drift' : 'hunt'; b.why = loud ? 'ping' : soft ? 'soft' : 'bump'; b.homing = false; b.post = null; b.ov = false;
   }
 }
+// law 2's reach: how far off it knows the craft, by how fast the craft goes (C.senseMin held still, C.senseMax flat out)
+function senseR() { return C.senseMin + (C.senseMax - C.senseMin) * Math.min(1, Math.hypot(sub.vx, sub.vy) / C.vmax); }
 // b.why / b.wh: what last set it going, and what it was doing before it saw the craft (read by the test bot only)
 function stepBeast(b, dt) {
   if (b.dorm) return;
   const T = BT, h = b.seg[0], dS = Math.hypot(sub.x - h.x, sub.y - h.y), dk = Math.min(1, sub.y / 600), spS = Math.hypot(sub.vx, sub.vy);
   const G = b.guard, dL = G ? Math.hypot(sub.x - G.x, sub.y - G.y) : 0;
-  // law 2: near, it comes straight at the craft, quiet or not
-  if (!S.seal && dS < C.sense && los(h.x, h.y, sub.x, sub.y)) {
+  // law 2: near, it comes straight at the craft, quiet or not; the faster the craft, the farther off it knows it
+  if (!S.seal && dS < senseR() && los(h.x, h.y, sub.x, sub.y)) {
     if (b.mode !== 'chase') b.wh = (b.why || '') + '>' + b.mode;
     b.mode = 'chase'; b.tm = 2.5; b.lx = sub.x; b.ly = sub.y; b.homing = false; b.post = null; b.why = 'see'; b.det = true; }
   // gathered (see GATHER), the nearer it is
@@ -2237,7 +2241,7 @@ function stepBeast(b, dt) {
     // law 3: at its chase pace (at any depth), to the craft while it sees it; when it does not, to where it saw it last,
     // and having got there or after a moment, it casts about there
     sp = T.chase;
-    if (dS <= C.sense * 1.4 && los(h.x, h.y, sub.x, sub.y)) { b.lx = sub.x; b.ly = sub.y; b.tm = 2.5; }
+    if (dS <= senseR() * 1.4 && los(h.x, h.y, sub.x, sub.y)) { b.lx = sub.x; b.ly = sub.y; b.tm = 2.5; }
     else { b.tm -= dt; if (b.tm <= 0 || Math.hypot(b.lx - h.x, b.ly - h.y) < 2) { b.mode = 'search'; b.tx = b.lx; b.ty = b.ly; b.tm = C.searchT; } }
     tx = b.lx; ty = b.ly;
   } else if (b.mode === 'hunt' || b.mode === 'drift') {
@@ -2756,7 +2760,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b48';
+const BUILD = 'b49';
 const report = m => { if (errBox.textContent) return; errBox.textContent = say('오류', 'error') + ' (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
