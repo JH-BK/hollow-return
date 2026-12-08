@@ -998,7 +998,7 @@ function identify(c) {
 function hitThing(c, pts, ox, oy) {
   c.seen = S.t;
   if (c.kind === 'ghost') { if (!c.self && !c.gone) c.gone = S.t + 0.7; return; }
-  if (c.id) return;
+  if (c.id || c.kind === 'sos') return;   // (the buoy is not scanned: it is picked up)
   if (KNOWN.has(c.kind)) { identify(c); return; }   // a kind known before (this dive or any): known at the first return
   const F = surf(c);
   let add = 0;
@@ -1597,7 +1597,7 @@ function roll(f) {
     if (!avoid(y)) { r(); EV.sos = { y, trap: false, done: false, t: 0, x: 0 }; }   // (always a buoy: nothing sleeps behind a call)
   }
 }
-// a rescue call from off to the side: a buoy that stops once it is identified, or the thing, asleep, until you come close
+// a rescue call from off to the side: a buoy, calling till it is picked up (or the thing, asleep, until you come close)
 function setupEvents() {
   setupOther();
   const E = EV.sos;
@@ -2134,12 +2134,13 @@ const EB = 48, ER = 9, ear = new Float32Array(EB), hist = [];
 for (let i = 0; i < ER; i++) hist.push(new Float32Array(EB));
 let earQ = [], histT = 0;
 // who made each sound on the ring: its name once it is identified, '??' till then (and always, for the thing). A kind
-// identified on any dive goes by its name from the first sound, except what calls (the wreck, the craft to tow, a box,
-// the buoy: which of two calls is real stays to be found) and what is left of an earlier dive (named by its dive once found).
+// identified on any dive goes by its name from the first sound, except what calls (the wreck, the craft to tow, a box:
+// which of two calls is real stays to be found) and what is left of an earlier dive (named by its dive once found).
+// The rescue buoy is never scanned (nothing sings its call but itself): it goes by its name from the first.
 // One to a source, where it is heard from (the mean of what came in lately), fading with its arcs
 const EARL = new Map();
-const CALLS = new Set(['wreck', 'tow', 'cache', 'ghost', 'sos']);
-const earName = s => s.heardAs || ((s.id || s.past && s.past.kn) && KIND[s.kind] ? thingName(s) : KIND[s.kind] && s.prev == null && !CALLS.has(s.kind) && KNOWN.has(s.kind) ? KIND[s.kind].name : '??');
+const CALLS = new Set(['wreck', 'tow', 'cache', 'ghost']);
+const earName = s => s.heardAs || ((s.id || s.past && s.past.kn) && KIND[s.kind] ? thingName(s) : KIND[s.kind] && s.prev == null && !CALLS.has(s.kind) && (KNOWN.has(s.kind) || s.kind === 'sos') ? KIND[s.kind].name : '??');
 function earAdd(x, y, lv, range, scale, src) {
   const dx = x - sub.x, dy = y - sub.y, d = Math.hypot(dx, dy), f = 1 - d / range;
   if (f <= 0 || d < 0.5) return;
@@ -2947,7 +2948,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b54';
+const BUILD = 'b55';
 const report = m => { if (errBox.textContent) return; errBox.textContent = say('오류', 'error') + ' (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -3190,6 +3191,7 @@ function marks(X, Y, k, ppm) {
     const cx = c.seg ? c.seg[3].x : c.x, cy = c.seg ? c.seg[3].y : c.y, x = X(cx), y = Y(cy);
     if (x < -80 || y < -80 || x > SW + 80 || y > SH + 80) continue;
     const since = S.t - c.seen, lab = S.t - c.lab;
+    if (c.kind === 'sos') continue;   // the buoy: no corners, no track; what it is, its call says
     if (c.id && lab > 3.5) { if (!c.seg && !c.mob) { g.fillStyle = `rgba(${INK},0.22)`; g.fillRect(x - 1.5 * k, y - 1.5 * k, 3 * k, 3 * k); } continue; }
     let a = c.id ? 1 - lab / 3.5 : since < 2 ? 1 - since / 2 : 0;
     if (a <= 0) continue;
