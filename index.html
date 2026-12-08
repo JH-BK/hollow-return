@@ -1866,20 +1866,12 @@ const BTS = {
   mimic: { hunt: 5.0, chase: 3.9, drift: 2.2, sense: 6, senseStill: 3.6, hearPing: 150, hearBump: 30, engK: 1, n: 1, segN: 11, scale: 1, mimic: true },
 };
 let BTK = 'normal', BT = BTS.normal;
-// the strike, set by how far the craft is and nothing else. Able to see the craft and nearer than R1 m, it gathers
-// itself, the more the nearer (its body drawn up short and crooked, its own parts set: a ping shows how far along it
-// is; it rattles once as it starts), and creeps, slowed by cr of its pace when fully gathered; at R2 m it throws itself
-// at where the craft is going, LS m/s for up to L m. Only that takes the craft (or the craft driving right into it);
-// a miss leaves it slack for rec s. The still one does not creep: it lies in wait. (b41: 84 bot dives die about as
-// often as with b40's plain touch, 52 and 52 against 51)
-const STRIKE = {
-  normal: { R1: 9, R2: 2.9, LS: 13, L: 4.4, rec: 1.2, cr: 0.5 },
-  fast: { R1: 11, R2: 3.9, LS: 17, L: 5.4, rec: 1.4, cr: 0.5 },
-  keen: { R1: 9, R2: 2.9, LS: 12, L: 4.4, rec: 1.0, cr: 0.5 },
-  pair: { R1: 7.5, R2: 2.4, LS: 12, L: 3.9, rec: 1.0, cr: 0.5 },
-  still: { R1: 7, R2: 3.2, LS: 18, L: 4.7, rec: 1.6, cr: 0 },
-  guard: { R1: 9.5, R2: 3.4, LS: 11, L: 4.9, rec: 1.2, cr: 0.5 },
-  mimic: { R1: 9, R2: 2.9, LS: 13, L: 4.4, rec: 1.2, cr: 0.5 },
+// gathered, by how far the craft is and nothing else. Able to see the craft and nearer than R1 m, it draws itself up,
+// the more the nearer, fully at R2 m: its body short and crooked behind the head, its own parts set, so a ping shows it
+// before it reaches the craft. Only the look: it moves, and takes the craft at C.catchR, as it always has
+const GATHER = {
+  normal: { R1: 9, R2: 3 }, fast: { R1: 11, R2: 3.5 }, keen: { R1: 9, R2: 3 }, pair: { R1: 7.5, R2: 3 },
+  still: { R1: 7, R2: 3 }, guard: { R1: 9.5, R2: 3.5 }, mimic: { R1: 9, R2: 3 },
 };
 const segR = j => (1.5 * (1 - j / BT.segN) + 0.35) * BT.scale * (BT.thick || 1);
 // what sets one temper apart on the scope: the points its head and length throw back besides the body.
@@ -1902,7 +1894,7 @@ function parts(b) {
     for (const sd of [-1, 1]) for (let i = 1; i <= 6; i++) put(h, d0, 0.4 + i * 0.65, sd * (0.3 + i * 0.5 * o));
   }
   if (BTK === 'fast') {
-    const bs = 2.7 * (1 - 0.65 * cw + 0.45 * gw);   // the blade folds flat, gathered; thrown, it opens
+    const bs = 2.7 * (1 - 0.65 * cw + 0.45 * gw);   // the blade folds flat, gathered; taking hold, it opens
     for (const sd of [-1, 1]) for (let i = 0; i <= 7; i++) { const t = i / 7; put(h, d0, 3.4 - 5.6 * t, sd * bs * t); }   // a swept blade
     const tl = sg[sg.length - 1], dt = dir(sg.length - 1);
     for (const sd of [-1, 1]) for (let i = 1; i <= 4; i++) put(tl, dt, -i * 0.9, sd * i * 0.55 * (1 + 1.2 * cw));   // and a forked tail, spread wide to push off
@@ -1925,7 +1917,7 @@ function parts(b) {
       }
     }
   } else if (BTK === 'still') {
-    const gap = Math.max(0.15, 1.3 + 1.7 * cw - 1.6 * gw), wd = 3.2 + 1.6 * cw - 1.4 * gw;   // gathered, the jaw gapes; thrown, it shuts
+    const gap = Math.max(0.15, 1.3 + 1.7 * cw - 1.6 * gw), wd = 3.2 + 1.6 * cw - 1.4 * gw;   // gathered, the jaw gapes; taking hold, it shuts
     for (const sd of [-1, 1]) for (let i = 0; i <= 9; i++) { const t = i / 9; put(h, d0, -0.8 + 4.4 * t, sd * (wd * (1 - t) + gap * t + 1.0 * Math.sin(Math.PI * t))); }
     const sw = Math.sin(S.t * 0.8) * 0.5 * wob, ll = 5.4 * (1 - 0.75 * Math.max(cw, gw));   // the lure drawn in
     for (let i = 1; i <= 5; i++) { const t = i / 5; put(h, d0, 0.4 + ll * t, sw * t * t - 1.4 * Math.sin(Math.PI * t * 0.8)); }   // the stalk, and the lure at its end
@@ -2009,22 +2001,9 @@ function stepBeast(b, dt) {
     else if (S.got) { if (b.mode !== 'chase') { b.mode = 'hunt'; b.tx = sub.x + ex; b.ty = sub.y + ey; b.homing = false; b.post = null; b.ov = false; b.why = 'eng'; } }
     else if (b.mode === 'roam' || b.mode === 'search' || b.mode === 'drift') { b.mode = 'search'; b.tx = sub.x + ex; b.ty = sub.y + ey; b.tm = Math.max(b.tm, 5); b.homing = false; b.why = 'engS'; }
   }
-  // the strike (see STRIKE): gathered as near as the craft is, thrown at R2, slack after
-  const SK = STRIKE[BTK], pan = Math.max(-1, Math.min(1, (h.x - sub.x) / 20));
-  if (b.st === 'rec') {
-    b.gw = Math.max(0, (b.gw || 0) - dt * 2); b.cw = Math.max(0, (b.cw || 0) - dt * 2);
-    if (S.t >= b.stT) b.st = null;
-  } else if (!b.st) {
-    const can = dS < SK.R1 && awake && !S.seal && !b.watch && !(S.t < (S.grace || 0) || (!S.got && S.hold > 0)) && los(h.x, h.y, sub.x, sub.y);
-    b.cw = (b.cw || 0) + ((can ? sstep(SK.R1, SK.R2, dS) : 0) - (b.cw || 0)) * (1 - Math.exp(-8 * dt));
-    if (b.cw > 0.25 && !b.rat) { b.rat = true; sfx.coil(dS, pan); earAdd(h.x, h.y, 1.6, 60, 1, b); }
-    else if (b.cw < 0.05) b.rat = false;
-    if (can && dS <= SK.R2) {
-      const tl = Math.min(0.8, dS / SK.LS), ax = sub.x + sub.vx * tl, ay = sub.y + sub.vy * tl, al = Math.hypot(ax - h.x, ay - h.y) || 1;
-      b.st = 'lunge'; b.lx = (ax - h.x) / al; b.ly = (ay - h.y) / al; b.lL = Math.min(SK.L, al + 1.5); b.lD = 0; b.cw = 0; b.gw = 1; b.rat = false;
-      sfx.lunge(dS, pan);
-    }
-  }
+  // gathered (see GATHER), the nearer it is
+  const GK = GATHER[BTK], can = dS < GK.R1 && awake && !S.seal && !b.watch && !(S.t < (S.grace || 0) || (!S.got && S.hold > 0)) && los(h.x, h.y, sub.x, sub.y);
+  b.cw = (b.cw || 0) + ((can ? sstep(GK.R1, GK.R2, dS) : 0) - (b.cw || 0)) * (1 - Math.exp(-8 * dt));
   // a guard that has followed to the edge of its ground turns back to the middle of it
   if (G && dL > G.R + 16 && b.mode !== 'roam' && !(b.mode === 'drift' && Math.hypot(b.tx - G.x, b.ty - G.y) < 3)) { b.mode = 'drift'; b.tx = G.x; b.ty = G.y; }
   let sp = C.roam, tx = b.tx, ty = b.ty;
@@ -2078,17 +2057,11 @@ function stepBeast(b, dt) {
       b.drift = 12 + Math.random() * 8; b.tx = kx + (Math.random() * 2 - 1) * 28; b.ty = ky + (Math.random() * 2 - 1) * 28; b.mode = 'drift';
     }
   }
-  if (b.st === 'rec') sp = Math.min(sp, 0.8);
-  else if (b.cw > 0) sp *= 1 - (SK.cr || 0) * b.cw;   // gathered, it creeps
   if (open(h.x, h.y) < 0) sp *= C.rockK;
   if (!awake || S.t < (b.feed || 0)) sp = 0;
   if (S.t < (S.grace || 0) || (!S.got && S.hold > 0)) sp = Math.min(sp, C.roam);   // while the box comes loose, and a moment after, it only stirs
   const dx = tx - h.x, dy = ty - h.y, dl = Math.hypot(dx, dy) || 1, k = 1 - Math.exp(-(T.turn || 2.2) * dt);
   b.vx += (dx / dl * sp - b.vx) * k; b.vy += (dy / dl * sp - b.vy) * k;
-  if (b.st === 'lunge') {   // thrown: straight, all at once; it stops at its length, or at rock
-    b.vx = b.lx * SK.LS; b.vy = b.ly * SK.LS; b.lD += SK.LS * dt;
-    if (b.lD >= b.lL || open(h.x + b.vx * dt, h.y + b.vy * dt) < 0) { b.st = 'rec'; b.stT = S.t + SK.rec; b.vx *= 0.15; b.vy *= 0.15; }
-  }
   const ox = h.x, oy = h.y;
   h.x += b.vx * dt; h.y = Math.max(2, h.y + b.vy * dt);
   for (const s of SEC) if (s.k === 'hollow' && s.inside(h.x, h.y, -3)) {   // it will not go into the hollow
@@ -2098,7 +2071,7 @@ function stepBeast(b, dt) {
     else { h.x = ox; h.y = oy; }
     b.vx *= 0.3; b.vy *= 0.3;
   }
-  if (b.cw > 0) {   // gathered: the body drawn up behind the head, short and crooked (thrown, the chain pulls it straight)
+  if (b.cw > 0) {   // gathered: the body drawn up behind the head, short and crooked
     const fx = (sub.x - h.x) / (dS || 1), fy = (sub.y - h.y) / (dS || 1), gp0 = C.segGap * T.scale, kk = (1 - Math.exp(-6 * dt)) * b.cw;
     for (let j = 1; j < b.seg.length; j++) {
       const z = 1.3 * T.scale * Math.sin(j * 1.25) * Math.min(1, j / 2), px = h.x - fx * j * gp0 * 0.32 - fy * z, py = h.y - fy * j * gp0 * 0.32 + fx * z;
@@ -2111,7 +2084,7 @@ function stepBeast(b, dt) {
     if (el > gp) { s.x = a.x + ex / el * gp; s.y = a.y + ey / el * gp; }
   }
   if (dS > C.leash && !b.watch && !b.trap && !G && (b.mode === 'roam' || b.mode === 'search')) place(b, 80, 105);
-  if (S.stage === 'play' && (b.st === 'lunge' ? Math.hypot(sub.x - h.x, sub.y - h.y) < C.catchR + 0.3 : dS < 1.2)) die(b);
+  if (dS < C.catchR && S.stage === 'play') die(b);
 }
 
 function setupGuard() {
@@ -2513,7 +2486,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b41';
+const BUILD = 'b42';
 const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -3470,19 +3443,6 @@ const sfx = (() => {
       s.connect(lp); env(lp, t, 0.003, 0.5 * v, 0.18, [M, wet]); s.start(t); s.stop(t + 0.3);
       o.frequency.value = 96; env(o, t, 0.003, 0.2 * v, 0.25, [M, wet]); o.start(t); o.stop(t + 0.35);
     },
-    // it gathers itself: a dry rattle, quick and short, from where it is
-    coil(d, p = 0) {
-      if (!A) return; const t = A.currentTime, v = 0.22 * Math.max(0.2, 1 - d / 40), pn = A.createStereoPanner ? A.createStereoPanner() : null, out = pn ? [pn] : [M];
-      if (pn) { pn.pan.value = p; pn.connect(M); }
-      for (let i = 0; i < 7; i++) { const u = t + i * (0.07 - i * 0.005), s = src(white), bp = filt('bandpass', 1500 + i * 120, 4); s.connect(bp); env(bp, u, 0.002, v, 0.03, out); s.start(u); s.stop(u + 0.06); }
-    },
-    // it throws itself: a short rush of water
-    lunge(d, p = 0) {
-      if (!A) return; const t = A.currentTime, s = src(white), bp = filt('bandpass', 500, 1.2), pn = A.createStereoPanner ? A.createStereoPanner() : null;
-      bp.frequency.setValueAtTime(400, t); bp.frequency.exponentialRampToValueAtTime(1300, t + 0.25);
-      if (pn) { pn.pan.value = p; pn.connect(M); }
-      s.connect(bp); env(bp, t, 0.03, 0.3 * Math.max(0.2, 1 - d / 40), 0.25, pn ? [pn] : [M]); s.start(t); s.stop(t + 0.35);
-    },
     // taken: a blow to the hull, and the water rushing past for d s
     seize(d) {
       if (!A) return; const t = A.currentTime;
@@ -3645,7 +3605,7 @@ function start(d) {
   requestAnimationFrame(frame);
 }
 window.claude?.hot?.snapshot?.(() => ({ seed, x: sub.x, y: sub.y, best: S.best, b: beasts.map(b => [b.seg[0].x, b.seg[0].y]) }));
-window.__dive = { S, sub, cam, C, ping, sdThing, get CAVS() { return CAV; }, becho_dbg: () => becho, open, update, axis, fallback, get beasts() { return beasts; }, get pings() { return pings; }, get things() { return things; }, get giants() { return giants; }, get fauna() { return fauna; }, newFauna, stepFauna, rayPts, faunaPts, spook, ledge, floorAt, safeAt, get ids() { return ids; }, newGiant, spawnGhost, genThings, placeThing, KIND, take, drop, get SRCW() { return SRCW; }, nearC_dbg: () => nearC.map(c => c.kind + '@' + c.x.toFixed(1) + ',' + c.y.toFixed(1)).join(' '), get log() { return log; }, get B() { return B; }, finish, keys, reset, place, newBeast, ear, hist, earAdd, EARL, earName, get past() { return past; }, forget() { past = []; try { localStorage.removeItem('simhae-past'); } catch (e) {} }, remember, thingName, get EV() { return EV; }, get BTK() { return BTK; }, get BT() { return BT; }, get SITE() { return SITE; }, get VAR() { return VAR; }, get BIO() { return BIO; }, get MIS() { return MIS; }, get TB() { return TB; }, tubeAt, get SIG() { return SIG; }, get TOW() { return TOW; }, get CAV() { return CAV; }, get VO() { return VO; }, get clouds() { return clouds; }, huntStart, get FK() { return FK; }, missionLine, rockfall, wakeTrap, halfW, terrain, get SEC() { return SEC; }, sdWreck, sealed, get FOUND() { return FOUND; }, get notes() { return notes; }, found, secStep, cast, los, PLACES, pads, get ptrs() { return ptrs; }, pauseBtn, pauseKeys, pause, resume, die, giveUp, STRIKE };
+window.__dive = { S, sub, cam, C, ping, sdThing, get CAVS() { return CAV; }, becho_dbg: () => becho, open, update, axis, fallback, get beasts() { return beasts; }, get pings() { return pings; }, get things() { return things; }, get giants() { return giants; }, get fauna() { return fauna; }, newFauna, stepFauna, rayPts, faunaPts, spook, ledge, floorAt, safeAt, get ids() { return ids; }, newGiant, spawnGhost, genThings, placeThing, KIND, take, drop, get SRCW() { return SRCW; }, nearC_dbg: () => nearC.map(c => c.kind + '@' + c.x.toFixed(1) + ',' + c.y.toFixed(1)).join(' '), get log() { return log; }, get B() { return B; }, finish, keys, reset, place, newBeast, ear, hist, earAdd, EARL, earName, get past() { return past; }, forget() { past = []; try { localStorage.removeItem('simhae-past'); } catch (e) {} }, remember, thingName, get EV() { return EV; }, get BTK() { return BTK; }, get BT() { return BT; }, get SITE() { return SITE; }, get VAR() { return VAR; }, get BIO() { return BIO; }, get MIS() { return MIS; }, get TB() { return TB; }, tubeAt, get SIG() { return SIG; }, get TOW() { return TOW; }, get CAV() { return CAV; }, get VO() { return VO; }, get clouds() { return clouds; }, huntStart, get FK() { return FK; }, missionLine, rockfall, wakeTrap, halfW, terrain, get SEC() { return SEC; }, sdWreck, sealed, get FOUND() { return FOUND; }, get notes() { return notes; }, found, secStep, cast, los, PLACES, pads, get ptrs() { return ptrs; }, pauseBtn, pauseKeys, pause, resume, die, giveUp, GATHER };
 window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
 }
 </script>
