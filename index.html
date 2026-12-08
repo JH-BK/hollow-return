@@ -1048,8 +1048,8 @@ function setupMission() {
     b.dorm = true; b.trap = true; b.lure = true; b.hx = c.x; b.hy = y; beasts.push(b);
     SIG.push({ x: c.x, y, real: false, b, sos: MIS === 'save', t: S.t + 3 + 2 + Math.random() * 5 });   // it sings whichever call is ours
   }
-  if (MIS === 'save') {
-    const x = real.x - (SRCW.x - real.x), y = real.fl(x) - 1.5;
+  if (MIS === 'save') {   // across from the wreck; nearer the middle if the crack is there, so as not to lie over its mouth
+    const x = real.x - (SRCW.x - real.x) * (SEC.some(s => s.k === 'under') ? 0.4 : 1), y = real.fl(x) - 1.5;
     TOW = { x, y, vx: 0, vy: 0, on: false, lost: false, armed: false, hold: 0 };
     things.push(TOW.c = mkThing('tow', x, y, 0));
     if (settle(TOW.c, 6, true)) { TOW.x = TOW.c.x; TOW.y = TOW.c.y; }
@@ -1182,8 +1182,9 @@ function boxStep() {
 // the craft to tow, its outline: corners and the middles of its sides
 const TOWP = [[0, 1.28], [0, -1.28], [1.92, 0], [-1.92, 0], [0.96, 0.64], [-0.96, 0.64], [0.96, -0.64], [-0.96, -0.64]];
 function towStep(dt) {
-  const T = TOW;
+  const T = TOW, U = SEC.find(s => s.k === 'under');
   if (T.lost) return;
+  if (T.on && U && U.down(sub.x, sub.y)) drop();   // down the crack the line slips off; out again, it is taken up in passing
   if (T.on) {
     const dx = sub.x - T.x, dy = sub.y - T.y, l = Math.hypot(dx, dy) || 1, st = Math.max(0, l - 5.5);
     T.vx += dx / l * st * 3.2 * dt; T.vy += dy / l * st * 3.2 * dt;
@@ -1202,6 +1203,8 @@ function towStep(dt) {
       if (-vn > 1.8 && S.t > (T.bT || 0)) { T.bT = S.t + 0.8; sfx.thud(Math.min(1, -vn / 3.5) * 0.7); hear(T.x, T.y, BT.hearBump * 0.6 + 6); }
     }
   }
+  const lx = U && U.lid(T.x, T.y);
+  if (lx != null) { T.x = lx; T.vx = 0; }
   T.c.x = T.x; T.c.y = T.y;
   for (const b of beasts) if (!b.dorm && Math.hypot(b.seg[0].x - T.x, b.seg[0].y - T.y) < C.catchR + 0.8) {   // taken
     T.lost = true; T.on = false; S.carry = false; b.feed = S.t + 7; b.mode = 'search'; b.tm = 9; b.tx = T.x; b.ty = T.y;
@@ -1575,7 +1578,7 @@ function underAt(sd2) {
   // rooms, each [x, y, half width, half height, its flat floor]: the hollow, the low pocket, the shelf. And the narrow
   // ways into them, and the pit, each [from, to, how wide]
   const E = [[cx, cy, 14, 8, cy + 5], [cx - sd2 * 27, cy + 0.2, 7.5, 5.6, cy + 4.3], [cx + sd2 * 25, cy - 8.6, 7, 5.4, cy - 4]];
-  const T = [[cx - sd2 * 12, cy + 2, cx - sd2 * 21, cy + 1.5, 2.6], [cx + sd2 * 11, cy - 4.5, cx + sd2 * 19, cy - 9.5, 2.4],
+  const T = [[cx - sd2 * 12, cy + 2, cx - sd2 * 21, cy + 1.5, 2.6], [cx + sd2 * 11, cy - 4.5, cx + sd2 * 19, cy - 9.5, 2.75],
     [cx + sd2 * 6, cy + 4, cx + sd2 * 7, cy + 10, 2.8], [cx + sd2 * 7, cy + 10, cx + sd2 * 7.5, cy + 15, 3.2]];
   const room = (x, y) => {   // under 0 inside
     let d = 99;
@@ -1590,12 +1593,24 @@ function underAt(sd2) {
     w(cx + sd2 * 25, cy - 4 - 2.1, -sd2 * 0.05, 1, sd2 < 0),   // laid on the shelf
     w(cx + sd2 * (6 + 1.5 * pl), cy + 4 + 11 * pl, Math.atan2(11, sd2 * 1.5), 0, false),   // down the pit, head first
   ];
+  const fl = Math.hypot(P[1][0] - px, P[1][1] - py), fex = (P[1][0] - px) / fl, fey = (P[1][1] - py) / fl, fqx = px - fex * 2.5, fqy = py - fey * 2.5;
   s.shape = (x, y, o) => {
     o = Math.max(o, -room(x, y));
-    for (let i = 0; i < 3; i++) o = Math.max(o, 1.75 + 0.3 * N(x * 0.3 + i * 7.7, y * 0.3) - dSeg(x, y, P[i][0], P[i][1], P[i + 1][0], P[i + 1][1]));
+    // the crack, wide enough for the craft all the way (its radius is 1.1), and begun inside the cave as a funnel: the
+    // cave's own floor bulges up a little above floorY, and a crack begun at the floor left lips the craft caught on
+    // along the crack's own line, drawn up into the cave: 3.6 wide where it starts, the crack's least width 5 m on
+    // (so that a craft let down off the middle of it is led in, and finds no ledge where the funnel ends)
+    const al = Math.max(0, Math.min(7.5, (x - fqx) * fex + (y - fqy) * fey));
+    o = Math.max(o, 3.6 - Math.min(1, al / 5) * 1.7 - Math.hypot(x - fqx - fex * al, y - fqy - fey * al));
+    for (let i = 0; i < 3; i++) o = Math.max(o, 2.1 + 0.2 * N(x * 0.3 + i * 7.7, y * 0.3) - dSeg(x, y, P[i][0], P[i][1], P[i + 1][0], P[i + 1][1]));
     return o;
   };
   s.inside = (x, y, mg) => room(x, y) < -mg;
+  // the craft in tow does not go down the crack (it would stick in it, and shut the craft in): over the mouth it is
+  // kept off to the middle of the cave, where it does not lie across the way out (see towStep)
+  s.lid = (x, y) => y > py - 2.8 && Math.abs(x - px) < 4.6 ? px + sd2 * 4.6 : null;
+  // the craft gone down past the mouth of the crack, or in the hollow: a line on it slips off there
+  s.down = (x, y) => room(x, y) < 0 || (y > py + 1 && Math.min(dSeg(x, y, P[0][0], P[0][1], P[1][0], P[1][1]), dSeg(x, y, P[1][0], P[1][1], P[2][0], P[2][1]), dSeg(x, y, P[2][0], P[2][1], P[3][0], P[3][1])) < 3.5);
   // where the thing may not be: the hollow and a little round it, and the crack below its first bend
   s.keep = (x, y) => room(x, y) < 3 || (y > P[1][1] && y < cy && Math.min(dSeg(x, y, P[1][0], P[1][1], P[2][0], P[2][1]), dSeg(x, y, P[2][0], P[2][1], P[3][0], P[3][1])) < 4);
   return s;
@@ -1668,7 +1683,7 @@ function secStep() {
     else if (s.k === 'hollow' || s.k === 'under') { if (s.inside(sub.x, sub.y, 2)) found(s, true); }
     else if (s.k === 'ear') earStep(s);
     else if (s.k === 'pass') {
-      if (!s.c && !S.got && sub.y > 110 && S.still > 20) passBy(s);
+      if (!s.c && !S.got && !S.seal && sub.y > 110 && S.still > 20) passBy(s);   // (not under the floor: it would come up through the rock into the room)
       else if (s.c && s.c.seg.some(q => Math.hypot(q.x - sub.x, q.y - sub.y) < 26)) found(s, true);
     }
   }
@@ -2398,7 +2413,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b34';
+const BUILD = 'b35';
 const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
