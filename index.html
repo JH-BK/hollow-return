@@ -2277,10 +2277,12 @@ function die() {
 const camTitle = () => SH / S.ppm * 0.17;
 function update(dt) {
   S.t += dt; S.dt = dt;
-  // the glass goes dark (a line, a point), a new dive is made in the dark, and the glass comes on into it
-  if (S.off && S.t - S.off > 0.5) { S.off = 0; reset(); S.stage = 'power'; S.tp = S.t + 0.25; S.next = 'play'; }
+  // the glass goes dark (a line, a point), a new dive is made in the dark, and the glass comes on into it; given up,
+  // it comes on to the title instead
+  if (S.off && S.t - S.off > 0.5) { const nx = S.stage === 'quit' ? 'title' : 'play'; S.off = 0; reset(); S.stage = 'power'; S.tp = S.t + 0.25; S.next = nx; }
   if (S.stage === 'power' && S.t - S.tp > 0.75) {
     if (S.next === 'phones') { S.stage = 'phones'; S.tp = S.t; }
+    else if (S.next === 'title') { S.stage = 'title'; S.tp = S.t; S.tpg = S.t + 0.6; cam.x = sub.x; cam.y = sub.y + camTitle(); }
     else { S.fromT = false; beginDive(); }
   }
   if (S.stage === 'title' && S.t >= S.tpg) { S.tpg = S.t + 3.6; ping(true); }
@@ -2413,7 +2415,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b35';
+const BUILD = 'b36';
 const report = m => { if (errBox.textContent) return; errBox.textContent = '오류 (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -2529,7 +2531,7 @@ function draw() {
   if (!lost) marks(X, Y, k, ppm);
   for (const e of touches) { const b = Math.exp(-(S.t - e.t) / 0.5); g.fillStyle = `rgba(${INK},${b})`; g.fillRect(X(e.x) - dot / 2, Y(e.y) - dot / 2, dot, dot); }
   if (!lost) box(X, Y, k, ppm);
-  if (S.stage === 'play') { listenRing(k); craft(k); noteDraw(k); if (S.touch) padsDraw(k); }
+  if (S.stage === 'play') { listenRing(k); craft(k); noteDraw(k); if (S.touch) padsDraw(k); if (!S.pause) pauseBtnDraw(k); }
   if (S.stage === 'title') craft(k);
   if ((S.stage === 'play' || S.stage === 'dead' || S.stage === 'power') && !lost) { tape(W, H, k, ppm, Y, oy); counter(k); }
   if (S.stage === 'title' || (S.stage === 'play' && S.fromT && S.t - S.tp < 0.7)) titleDraw(W, H, k);
@@ -2538,6 +2540,32 @@ function draw() {
   else if (S.stage === 'play' && !S.got && !(S.pinged && S.moved && S.heard) && S.t - S.tp < 25) hint(W, H, k);
   if (S.stage === 'dead') dead(W, H, k);
   if (S.stage === 'end') ending(W, H, k);
+  if (S.pause) pauseDraw(W, H, k);
+}
+// the pause button: two bars in a ring, faint, like the pads
+function pauseBtnDraw(k) {
+  const P = pauseBtn(), x = P.x * k, y = P.y * k, s = pads().s * k;
+  g.lineWidth = Math.max(1.2, 1.5 * k); g.strokeStyle = `rgba(${INK},0.25)`; g.beginPath(); g.arc(x, y, P.r * k, 0, TAU); g.stroke();
+  g.fillStyle = `rgba(${INK},0.55)`; g.fillRect(x - 4.6 * s, y - 5.5 * s, 2.6 * s, 11 * s); g.fillRect(x + 2 * s, y - 5.5 * s, 2.6 * s, 11 * s);
+}
+// held still: the glass dimmed, where the dive stands, and the two rings. Give up fills round while held, as let go does
+function pauseDraw(W, H, k) {
+  g.fillStyle = 'rgba(0,0,0,0.8)'; g.fillRect(0, 0, W, H);
+  const K = pauseKeys(), s = K.s * k, cx = W / 2, ty = (K.c - 110 * K.s) * k;
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = `rgba(${INK},0.95)`; g.font = `700 ${Math.round(30 * k)}px ${KOR}`; g.fillText('일시정지', cx, ty);
+  g.fillStyle = `rgba(${INK},0.6)`; g.font = `${Math.round(16 * k)}px ${KOR}`;
+  g.fillText('잠수 ' + pad2(S.dive) + ' · ' + pad(sub.y) + ' m · 접촉 ' + pad2(ids), cx, ty + 40 * s);
+  g.lineWidth = Math.max(1.2, 1.5 * k);
+  const held = keys.has('q') || [...ptrs.values()].some(p => p.role === 'quit');
+  [K.go, K.quit].forEach(([bx, by], i) => {
+    const x = bx * k, y = by * k, r = K.r * k;
+    if (i && held) { g.fillStyle = `rgba(${INK},0.05)`; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); }
+    g.lineWidth = Math.max(1.2, 1.5 * k); g.strokeStyle = `rgba(${INK},${i ? (S.ph > 0 ? 0.2 : 0.4) : 0.55})`; g.beginPath(); g.arc(x, y, r, 0, TAU); g.stroke();
+    if (i && S.ph > 0) { g.lineWidth = Math.max(3, 4 * k); g.strokeStyle = `rgba(${INK},0.95)`; g.beginPath(); g.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + TAU * Math.min(1, S.ph)); g.stroke(); }
+    g.fillStyle = `rgba(${INK},${i ? 0.7 : 0.85})`; g.font = `${Math.round(17 * s)}px ${KOR}`; g.fillText(i ? '포기' : '계속', x, y);
+    if (!S.touch) { g.fillStyle = `rgba(${INK},0.4)`; g.font = `${Math.round(12 * k)}px ${KOR}`; g.fillText(i ? 'Q 길게' : 'Esc', x, y + r + 16 * k); }
+  });
 }
 // the touch pads: faint while idle, brighter under a thumb. They stand still on the glass, so the afterglow piles
 // them up: an area filled in gets a fraction of the brightness a line would
@@ -3360,6 +3388,41 @@ const sfx = (() => {
   };
 })();
 
+/* ---------- pause: the dive held still; from it, on again, or given up and back to the title ---------- */
+// its button, top right over the depth tape; on the pause screen two: go on, and give up (held, as letting go is)
+function pauseBtn() { const s = pads().s; return { x: crt.clientWidth - 30, y: 48, r: 14 * s }; }
+// laid out round the craft, wherever the camera has it: the words above it, the rings below
+function pauseKeys() {
+  const W = crt.clientWidth, H = crt.clientHeight, s = pads().s, c = Math.max(H * 0.3, Math.min(H * 0.62, S.k ? S.sy / S.k : H / 2)), cy = c + 100 * s;
+  return { s, c, r: 34 * s, go: [W / 2 - 64 * s, cy], quit: [W / 2 + 64 * s, cy] };
+}
+function pause() {
+  if (S.stage !== 'play' || S.pause) return;
+  S.pause = true; S.ph = 0; keys.clear(); ptrs.clear(); sfx.hush(true);
+}
+function resume() {
+  if (!S.pause) return;
+  S.pause = false; keys.clear(); ptrs.clear(); sfx.hush(document.hidden);
+}
+// while it is held still the game does not step; only the give-up fills while held down (q, or a thumb on it)
+function pauseStep(dt) {
+  const on = keys.has('q') || [...ptrs.values()].some(p => p.role === 'quit');
+  S.ph = on ? (S.ph || 0) + dt : Math.max(0, (S.ph || 0) - dt * 2);
+  if (S.ph >= 1) giveUp();
+}
+// given up: no wreck is left for it and nothing it carried; how deep it went and what it met still count
+function giveUp() {
+  S.pause = false; S.ph = 0; keys.clear(); ptrs.clear(); sfx.hush(false);
+  noteSeen(); S.best = Math.max(S.best, S.maxD); S.bestC = Math.max(S.bestC || 0, ids);
+  try { localStorage.setItem('simhae-best', String(Math.floor(S.best))); localStorage.setItem('simhae-best-c', String(S.bestC)); } catch (e) {}
+  S.stage = 'quit'; S.td = S.t; S.off = S.t; sfx.off();
+}
+function pausePress(x, y, e) {
+  const K = pauseKeys(), m = S.touch ? 12 : 4;
+  if (Math.hypot(x - K.go[0], y - K.go[1]) < K.r + m) resume();
+  else if (Math.hypot(x - K.quit[0], y - K.quit[1]) < K.r + m) ptrs.set(e.pointerId, { x, y, bx: x, by: y, x0: e.clientX, y0: e.clientY, t0: S.t, dist: 0, role: 'quit' });
+}
+
 /* ---------- input ---------- */
 function press() {
   sfx.init();
@@ -3376,8 +3439,11 @@ wrap.addEventListener('pointerdown', e => {
   e.preventDefault(); crt.focus();
   try { wrap.setPointerCapture(e.pointerId); } catch (_) {}
   S.touch = e.pointerType !== 'mouse';   // whichever was used last: the pads show for touch, and go for a mouse
-  if (press()) return;
   const r = crt.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  if (S.pause) { pausePress(x, y, e); return; }
+  if (press()) return;
+  const P = pauseBtn();
+  if (Math.hypot(x - P.x, y - P.y) < P.r + (S.touch ? 14 : 4)) { pause(); return; }
   let role = 'mouse', bx = x, by = y;
   if (S.touch) {   // what a touch is for is settled where it comes down
     const L = pads();
@@ -3403,13 +3469,16 @@ addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
   if (e.repeat) return;
+  if ((k === 'escape' || k === 'p') && (S.pause || S.stage === 'play')) { S.pause ? resume() : pause(); return; }
+  if (S.pause) { if (k === ' ' || k === 'enter') resume(); else if (k === 'q') keys.add(k); return; }
   if (press()) return;
   if (k === ' ' || k === 'enter') ping(); else keys.add(k);
 });
 addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
 addEventListener('blur', () => { keys.clear(); ptrs.clear(); });
-// another tab or app in front: the game stops drawing, so the sound stops too
-document.addEventListener('visibilitychange', () => { sfx.hush(document.hidden); if (document.hidden) { keys.clear(); ptrs.clear(); } });
+// another tab or app in front: the game stops drawing, so the sound stops too; a dive under way is paused, so that
+// on coming back it does not go on at once
+document.addEventListener('visibilitychange', () => { if (document.hidden) { pause(); keys.clear(); ptrs.clear(); } sfx.hush(document.hidden || S.pause); });
 
 /* ---------- boot ---------- */
 function start(d) {
@@ -3422,7 +3491,7 @@ function start(d) {
   const frame = now => {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     requestAnimationFrame(frame);
-    try { update(dt); } catch (e) { report('update: ' + e.message); }
+    try { if (S.pause) pauseStep(dt); else update(dt); } catch (e) { report('update: ' + e.message); }
     try { draw(); } catch (e) { report('draw: ' + e.message); }
     try { present(); } catch (e) { report('present: ' + e.message); fallback(); }
     diag(dt);
@@ -3430,7 +3499,7 @@ function start(d) {
   requestAnimationFrame(frame);
 }
 window.claude?.hot?.snapshot?.(() => ({ seed, x: sub.x, y: sub.y, best: S.best, b: beasts.map(b => [b.seg[0].x, b.seg[0].y]) }));
-window.__dive = { S, sub, cam, C, ping, sdThing, get CAVS() { return CAV; }, becho_dbg: () => becho, open, update, axis, fallback, get beasts() { return beasts; }, get pings() { return pings; }, get things() { return things; }, get giants() { return giants; }, get fauna() { return fauna; }, newFauna, stepFauna, rayPts, faunaPts, spook, ledge, floorAt, safeAt, get ids() { return ids; }, newGiant, spawnGhost, genThings, placeThing, KIND, take, drop, get SRCW() { return SRCW; }, nearC_dbg: () => nearC.map(c => c.kind + '@' + c.x.toFixed(1) + ',' + c.y.toFixed(1)).join(' '), get log() { return log; }, get B() { return B; }, finish, keys, reset, place, newBeast, ear, hist, earAdd, EARL, earName, get past() { return past; }, forget() { past = []; try { localStorage.removeItem('simhae-past'); } catch (e) {} }, remember, thingName, get EV() { return EV; }, get BTK() { return BTK; }, get BT() { return BT; }, get SITE() { return SITE; }, get VAR() { return VAR; }, get BIO() { return BIO; }, get MIS() { return MIS; }, get TB() { return TB; }, tubeAt, get SIG() { return SIG; }, get TOW() { return TOW; }, get CAV() { return CAV; }, get VO() { return VO; }, get clouds() { return clouds; }, huntStart, get FK() { return FK; }, missionLine, rockfall, wakeTrap, halfW, terrain, get SEC() { return SEC; }, sdWreck, sealed, get FOUND() { return FOUND; }, get notes() { return notes; }, found, secStep, cast, los, PLACES, pads, get ptrs() { return ptrs; } };
+window.__dive = { S, sub, cam, C, ping, sdThing, get CAVS() { return CAV; }, becho_dbg: () => becho, open, update, axis, fallback, get beasts() { return beasts; }, get pings() { return pings; }, get things() { return things; }, get giants() { return giants; }, get fauna() { return fauna; }, newFauna, stepFauna, rayPts, faunaPts, spook, ledge, floorAt, safeAt, get ids() { return ids; }, newGiant, spawnGhost, genThings, placeThing, KIND, take, drop, get SRCW() { return SRCW; }, nearC_dbg: () => nearC.map(c => c.kind + '@' + c.x.toFixed(1) + ',' + c.y.toFixed(1)).join(' '), get log() { return log; }, get B() { return B; }, finish, keys, reset, place, newBeast, ear, hist, earAdd, EARL, earName, get past() { return past; }, forget() { past = []; try { localStorage.removeItem('simhae-past'); } catch (e) {} }, remember, thingName, get EV() { return EV; }, get BTK() { return BTK; }, get BT() { return BT; }, get SITE() { return SITE; }, get VAR() { return VAR; }, get BIO() { return BIO; }, get MIS() { return MIS; }, get TB() { return TB; }, tubeAt, get SIG() { return SIG; }, get TOW() { return TOW; }, get CAV() { return CAV; }, get VO() { return VO; }, get clouds() { return clouds; }, huntStart, get FK() { return FK; }, missionLine, rockfall, wakeTrap, halfW, terrain, get SEC() { return SEC; }, sdWreck, sealed, get FOUND() { return FOUND; }, get notes() { return notes; }, found, secStep, cast, los, PLACES, pads, get ptrs() { return ptrs; }, pauseBtn, pauseKeys, pause, resume };
 window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
 }
 </script>
