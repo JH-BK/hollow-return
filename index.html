@@ -1358,7 +1358,7 @@ function sigStep() {
       continue;
     }
     if (q.sos) { if (d < 300) sfx.sos(d, off); }
-    else sfx.signal(d, S.phase === 1, off);
+    else sfx.signal(d, off);
     earAdd(q.x, q.y, 1.4, 650, 1, q.c || q); q.sung = 'sig';
     q.t = S.t + (S.phase === 0 ? 6.5 + Math.random() * 1.5 : 2.5 + Math.random() * 9 * Math.max(0.35, 1.2 - S.dread));
   }
@@ -2962,7 +2962,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b58';
+const BUILD = 'b59';
 const report = m => { if (errBox.textContent) return; errBox.textContent = say('오류', 'error') + ' (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -3878,20 +3878,15 @@ const sfx = (() => {
       if (!A) return; const t = A.currentTime;
       [[660, 0], [990, 0.12]].forEach(([f, dt]) => { const o = A.createOscillator(); o.frequency.value = f; env(o, t + dt, 0.006, 0.09, 0.7, [Mo, wet]); o.start(t + dt); o.stop(t + dt + 0.8); });
     },
-    // the signal from below: two clean pips, quieter the farther it is. A false one is the same two pips a shade
-    // apart from each other, each wavering a little; close by, ours turns out to be a ping, a false one a ping sung back
-    signal(d, odd, fake) {
-      fake = +fake || 0;   // how far off: 0 ours, 0.25 a shade, 1 plainly
-      if (!A) return; const t = A.currentTime, f = Math.max(0, 1 - d / 450), v = 0.05 + 0.12 * f, lp = filt('lowpass', 900 + 1600 * f);
-      const near = Math.max(0, Math.min(1, (110 - d) / 70));
-      lp.connect(M); lp.connect(wet);
-      if (near < 1) [0, 0.2].forEach((dt, i) => {
-        const o = A.createOscillator(); o.type = 'square';
-        o.frequency.value = (i ? 932 : 880) * (1 + ((i ? 1.022 : 0.981) - 1) * fake) * (odd ? 1 - Math.random() * 0.06 : 1);
-        if (fake) { const w = A.createOscillator(), wg = A.createGain(); w.frequency.value = 6 + Math.random() * 2; wg.gain.value = 7 * fake; w.connect(wg); wg.connect(o.frequency); w.start(t + dt); w.stop(t + dt + 0.8); }
-        env(o, t + dt, 0.004, v * 0.5 * (1 - near), (odd || fake > 0.5) && i ? 0.5 : 0.12, [lp]); o.start(t + dt); o.stop(t + dt + 0.8);
-      });
-      if (near > 0) fake > 0.5 ? this.mimic(d * 0.6) : this.beacon(d, near);
+    // the signal from below: a ping like ours, from the box down there, the same ping it gives once it is taken; the
+    // farther, the fainter and the softer its start. A false one is that ping sung a little wrong: lower, longer and
+    // wavering, the more so the plainer it is (fake: 0 ours, 0.25 a shade, 1 plainly)
+    signal(d, fake) {
+      fake = +fake || 0;
+      if (!A) return; const t = A.currentTime, f = Math.max(0, 1 - d / 450), len = 1 + 0.4 * fake, o = A.createOscillator(), lp = filt('lowpass', 700 + 1800 * f);
+      o.frequency.setValueAtTime(1250 - 35 * fake, t); o.frequency.exponentialRampToValueAtTime(1070 - 90 * fake, t + len);
+      if (fake) { const w = A.createOscillator(), wg = A.createGain(); w.frequency.value = 5.3; wg.gain.value = 9 * fake; w.connect(wg); wg.connect(o.frequency); w.start(t); w.stop(t + len + 0.5); }
+      o.connect(lp); env(lp, t, 0.01 + 0.06 * (1 - f), 0.021 + 0.105 * f, 1.3 + 0.3 * fake, [M, wet]); o.start(t); o.stop(t + len + 0.5);
     },
     // the thing, roused: a low torn bellow from where it is, swelling for a second and dying over three
     roar(d, p = 0, vol = 1) {
@@ -3950,14 +3945,6 @@ const sfx = (() => {
       if (!A) return; const t = A.currentTime, o = A.createOscillator(), lp = filt('lowpass', Math.max(600, 2600 - d * 14));
       o.frequency.setValueAtTime(1250, t); o.frequency.exponentialRampToValueAtTime(1070, t + 1.0);
       o.connect(lp); env(lp, t, 0.004, 0.2 * k * Math.max(0.1, 1 - d / 150), 1.3, [own ? Mo : M, wet]); o.start(t); o.stop(t + 1.5);
-    },
-    // our own ping, sung back a little wrong
-    mimic(d) {
-      if (!A) return; const t = A.currentTime, o = A.createOscillator(), vib = A.createOscillator(), vg = A.createGain(), lp = filt('lowpass', Math.max(500, 2200 - d * 10));
-      o.frequency.setValueAtTime(1215, t); o.frequency.exponentialRampToValueAtTime(980, t + 1.4);
-      vib.frequency.value = 5.3; vg.gain.value = 9; vib.connect(vg); vg.connect(o.frequency);
-      o.connect(lp); env(lp, t, 0.03, 0.22 * Math.max(0.12, 1 - d / 170), 1.6, [M, wet]);
-      o.start(t); vib.start(t); o.stop(t + 1.9); vib.stop(t + 1.9);
     },
     // a call for help: three short pips, not ours
     // (a false one: the three a shade apart, each wavering, the last held a little long)
