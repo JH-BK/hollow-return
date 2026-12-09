@@ -1499,7 +1499,7 @@ function towStep(dt) {
 // what this dive turned out to be, by name; a name never met before is marked once
 const CN = tr({ fork: ['갈래 해구', 'forked trench'], rooms: ['큰 방', 'great chambers'], slope: ['비탈 갱도', 'sloping shaft'], abyss: ['열린 심연', 'open abyss'],
   canyon: ['좁은 협곡', 'narrow canyon'], maze: ['동굴 미로', 'cave maze'], vent: ['열수 지대', 'vent field'], silt: ['퇴적층', 'silt beds'], basalt: ['주상 절리', 'basalt columns'], bone: ['뼈 무덤', 'boneyard'],
-  fast: ['빠른 것', 'the quick one'], keen: ['귀 밝은 것', 'the keen-eared one'], pair: ['두 마리', 'the pair'], still: ['숨죽인 것', 'the still one'], guard: ['지키는 것', 'the warden'], mimic: ['흉내 내는 것', 'the mimic'],
+  keen: ['귀 밝은 것', 'the keen-eared one'], still: ['숨죽인 것', 'the still one'], guard: ['지키는 것', 'the warden'], mimic: ['흉내 내는 것', 'the mimic'],
   cur: ['해류', 'current'], rock: ['낙석', 'rockfall'], sos: ['구조 신호', 'distress signal'], fake: ['가짜 신호', 'false signal'],
   hush: ['삼키는 굴', 'swallowing tunnel'], echo: ['메아리 굴', 'echo cave'], seep: ['거품 바닥', 'bubbling floor'], scrap: ['금속 잔해 밭', 'scrap field'],
   stalks: ['관 숲', 'tube forest'], shadow: ['그림자', 'the shadow'], ahead: ['앞지르는 것', 'the one ahead'],
@@ -1512,7 +1512,7 @@ try { seen = new Set(JSON.parse(localStorage.getItem('simhae-seen') || '[]')); }
 // what has been met, ever, of all there is, by kind (n / m on the main screen). The first dive's plain shaft, bare
 // rock and plain one are where everything starts, so they are not counted; the secrets come last
 const DISC = [['지형', 'terrain', ['fork', 'rooms', 'slope', 'abyss', 'canyon', 'maze', 'hush', 'echo']], ['바닥', 'seabed', ['vent', 'silt', 'basalt', 'bone', 'seep', 'scrap', 'stalks']],
-  ['무언가', 'things', ['fast', 'keen', 'pair', 'still', 'guard', 'mimic']], ['사건', 'events', ['cur', 'rock', 'sos', 'fall', 'other']]];
+  ['무언가', 'things', ['keen', 'still', 'guard', 'mimic']], ['사건', 'events', ['cur', 'rock', 'sos', 'fall', 'other']]];
 const discParts = () => [...DISC.map(([ko, en, ks]) => say(ko, en) + ' ' + pad2(ks.filter(k => seen.has(k)).length) + ' / ' + pad2(ks.length)),
   say('발견', 'found') + ' ' + pad2(FOUND.size) + ' / ' + pad2(NSEC)];
 function noteSeen() {
@@ -1575,7 +1575,7 @@ function roll(f) {
   // seed gives the same dive it always did)
   if (!(f.mis === 'save' || f.mis === 'get') && !first) pick([['get', 62], ['save', 38]]);
   MIS = 'get';
-  BTK = (f.bt && BTS[f.bt] ? f.bt : null) || (first ? 'normal' : pick([['normal', 3], ['fast', 2], ['keen', 2], ['pair', 2], ['still', 2], ['guard', 2], ['mimic', 2]])); BT = BTS[BTK];
+  BTK = (f.bt && BTS[f.bt] ? f.bt : null) || (first ? 'normal' : pick([['normal', 3], ['keen', 2], ['still', 2], ['guard', 2], ['mimic', 2]])); BT = BTS[BTK];
   FK = BT.mimic ? 1 : 0;   // (no false signals: what sings our call is only ever the thing itself, in a pocket of its own)
   EV = { cur: null, rock: null, sos: null, fall: null, other: null }; SEC = [];
   world(r);
@@ -2284,8 +2284,7 @@ function reset(sd, at, force) {
 //   3. coming at the craft it is as quick as the craft flat out, every one of them: it is not outrun, only lost.
 //      Out of that reach, or out of its sight, it goes to where it saw the craft last and casts about there (so: after
 //      a ping, go well off, and be still)
-// Its temper this dive differs from the plain one in one thing only. fast: quicker to where a sound was made (a ping's
-// spot, a faint sound), so less time to get off after one; coming at the craft no quicker than any (law 3). keen: hears everything farther. pair: two of them, smaller. still: does not wander; it waits
+// Its temper this dive differs from the plain one in one thing only. keen: hears everything farther. still: does not wander; it waits
 // where it last heard something. guard: keeps to one ground, and hears only what is made there. mimic: while our call
 // sounds (till the box is taken) it keeps a place, at the end of a pocket off the way, and sings our call from there,
 // from a bait in our own craft's likeness hung off its head; the call, and its ring, all but the same (a little off;
@@ -2301,34 +2300,34 @@ function bait(b) {
   let ux = 0, uy = 1;
   if (l > 0.05) { ux = (h.x - n.x) / l; uy = (h.y - n.y) / l; }
   let px = -uy, py = ux; if (py > 0) { px = -px; py = -py; }   // the side of the head that is up
-  const cw = Math.max(b.cw || 0, b.gw || 0), L = 3.4 * (1 - 0.6 * cw), Hh = 2.6 * (1 - 0.5 * cw);
+  const cw = Math.max(b.cw || 0, b.gw || 0), L = 6.5 * (1 - 0.6 * cw), Hh = 3.6 * (1 - 0.5 * cw);
   if (b.ph == null) b.ph = Math.random() * 6;
   const sw = Math.sin(S.t * 0.9 + b.ph) * 0.35 * (1 - cw), tx = h.x + ux * L + px * Hh, ty = h.y + uy * L + py * Hh;
   return { tx, ty, x: tx + sw, y: ty + 1.7, ux, uy, px, py, L, Hh };   // (it hangs straight down from the tip)
 }
 const BASE = { hunt: C.hunt, chase: C.chase, drift: C.drift, ear: 1, n: 1, segN: C.segN, scale: 1 };
 const BTS = {
-  normal: { ...BASE },
-  fast: { ...BASE, hunt: 11.0, drift: 2.8, segN: 11, scale: 1.1, thick: 0.55 },
-  keen: { ...BASE, ear: 1.6, segN: 13, scale: 1.2 },
-  pair: { ...BASE, n: 2, segN: 8, scale: 0.75 },
-  still: { ...BASE, still: true, segN: 9, thick: 1.3 },
+  normal: { ...BASE, segN: 16, body: t => t < 0.12 ? 0.95 : t < 0.7 ? 0.7 : 0.7 - 0.55 * (t - 0.7) / 0.3 },
+  keen: { ...BASE, ear: 1.6, segN: 13, scale: 1.2, body: t => t < 0.12 ? 0.95 : t < 0.7 ? 0.7 : 0.7 - 0.55 * (t - 0.7) / 0.3 },
+  still: { ...BASE, still: true, segN: 9, body: t => t < 0.15 ? 1.4 : t < 0.6 ? 1.1 : 1.1 - 0.85 * (t - 0.6) / 0.4 },
   guard: { ...BASE, guard: true, segN: 12, scale: 1.45, thick: 1.15 },
-  mimic: { ...BASE, mimic: true },
+  mimic: { ...BASE, mimic: true, segN: 12, body: t => t < 0.12 ? 0.7 : t < 0.7 ? 0.5 : 0.5 - 0.4 * (t - 0.7) / 0.3 },
 };
 let BTK = 'normal', BT = BTS.normal;
-// gathered, by how far the craft is and nothing else. Able to see the craft and nearer than R1 m, it draws itself up,
-// the more the nearer, fully at R2 m: its body short and crooked behind the head, its own parts set, so a ping shows it
-// before it reaches the craft. Only the look: it moves, and takes the craft at C.catchR, as it always has
+// ready, by how far the craft is and nothing else. Able to see the craft and nearer than R1 m, it makes ready to take it,
+// the more the nearer, fully at R2 m: its jaws, feelers or plates set at the craft (see parts), so a ping shows it before
+// it reaches the craft. Only the look: it moves, and takes the craft at C.catchR, as it always has
 const GATHER = {
-  normal: { R1: 9, R2: 3 }, fast: { R1: 11, R2: 3.5 }, keen: { R1: 9, R2: 3 }, pair: { R1: 7.5, R2: 3 },
+  normal: { R1: 9, R2: 3 }, keen: { R1: 9, R2: 3 },
   still: { R1: 7, R2: 3 }, guard: { R1: 9.5, R2: 3.5 }, mimic: { R1: 9, R2: 3 },
 };
-const segR = j => (1.5 * (1 - j / BT.segN) + 0.35) * BT.scale * (BT.thick || 1);
-// what sets one temper apart on the scope: the points its head and length throw back besides the body.
-// normal: the plain tapering length. fast: thin, a blade of a head. keen: long feelers out ahead.
-// pair: legs down both sides, working. still: short and broad, a wide open jaw, and a lure hung out in front.
-// guard: plates standing off its back and flanks. mimic: the stalk, and the bait on it (see bait)
+const segR = j => (BT.body ? BT.body(j / (BT.segN - 1)) : 1.5 * (1 - j / BT.segN) + 0.35) * BT.scale * (BT.thick || 1);
+// what sets one temper apart on the scope, besides the long thin body (a snake's): the points its head and length throw
+// back. normal: nothing more, till it makes ready. keen: long feelers out ahead. still: a wide jaw held open in front.
+// guard: plates standing off its back and flanks, and a broad blunt head, on a body thicker than the rest. mimic: a rod
+// arching from its head, and the bait hung on it (see bait). Making ready (b.cw, see GATHER) each sets itself at
+// the craft: the jaws open (the still one's wider), the feelers come forward, the plates stand, the bait comes in;
+// taking hold (b.gw), the jaws shut on it
 function parts(b) {
   const out = [], sc = BT.scale, sg = b.seg;
   const dir = j => {   // which way segment j faces: toward the one ahead of it (the head: away from the second)
@@ -2340,16 +2339,11 @@ function parts(b) {
   };
   const put = (s, d, u, v) => out.push([s.x + (d[0] * u - d[1] * v) * sc, s.y + (d[1] * u + d[0] * v) * sc]);
   const h = sg[0], d0 = dir(0), cw = b.cw || 0, gw = b.gw || 0, wob = 1 - Math.max(cw, gw);
-  if (BTK === 'normal' && Math.max(cw, gw) > 0.1) {   // the plain one shows nothing of itself until it means to: a mouth, opening
-    const o = 0.3 + 0.7 * cw + 0.5 * gw;
-    for (const sd of [-1, 1]) for (let i = 1; i <= 6; i++) put(h, d0, 0.4 + i * 0.65, sd * (0.3 + i * 0.5 * o));
+  if ((BTK === 'normal' || BTK === 'mimic') && Math.max(cw, gw) > 0.1) {   // the jaws, open at the craft; taking hold, shut on it
+    const o = gw > 0 ? 0.22 : 0.15 + 0.9 * cw;
+    for (const sd of [-1, 1]) for (let i = 1; i <= 5; i++) put(h, d0, 0.5 + Math.cos(o) * i * 0.55, sd * (0.3 + Math.sin(o) * i * 0.55));
   }
-  if (BTK === 'fast') {
-    const bs = 2.7 * (1 - 0.65 * cw + 0.45 * gw);   // the blade folds flat, gathered; taking hold, it opens
-    for (const sd of [-1, 1]) for (let i = 0; i <= 7; i++) { const t = i / 7; put(h, d0, 3.4 - 5.6 * t, sd * bs * t); }   // a swept blade
-    const tl = sg[sg.length - 1], dt = dir(sg.length - 1);
-    for (const sd of [-1, 1]) for (let i = 1; i <= 4; i++) put(tl, dt, -i * 0.9, sd * i * 0.55 * (1 + 1.2 * cw));   // and a forked tail, spread wide to push off
-  } else if (BTK === 'keen') {
+  if (BTK === 'keen') {  } else if (BTK === 'keen') {
     [[1.4, 0.5, 0.25], [1.0, 1.1, 0.75]].forEach(([u0, v0, a0], m) => {
       for (const sd of [-1, 1]) {
         let u = u0, v = sd * v0;
@@ -2359,19 +2353,12 @@ function parts(b) {
         }
       }
     });
-  } else if (BTK === 'pair') {
-    for (let j = 1; j < sg.length - 1; j++) {
-      const dj = dir(j), r = segR(j) / sc;
-      for (const sd of [-1, 1]) {
-        const a = sd * (1.25 - 0.8 * cw - 0.3 * gw + Math.sin(S.t * 9 + j * 1.3 + (sd > 0 ? Math.PI : 0)) * 0.35 * wob);   // swept back, stepping; gathered, still and reaching forward
-        for (let i = 1; i <= 4; i++) { const l = r + i * 0.85; put(sg[j], dj, Math.cos(a) * l - 0.3 * i, Math.sin(a) * l); }
-      }
+  } else if (BTK === 'still') {   // a wide jaw held open in front; making ready, wider; taking hold, it shuts
+    const op = Math.max(0.08, 1 + 0.2 * cw - 0.95 * gw);
+    for (const sd of [-1, 1]) for (let i = 0; i <= 11; i++) {   // each jaw a curve out from the head and back in at its tip
+      const t = i / 11, a = 1 - t;
+      put(h, d0, a * a * -0.4 + 2 * a * t * 3.4 + t * t * 6.4, sd * (a * a * 1.3 + 2 * a * t * 7.0 * op + t * t * 3.0 * op));
     }
-  } else if (BTK === 'still') {
-    const gap = Math.max(0.15, 1.3 + 1.7 * cw - 1.6 * gw), wd = 3.2 + 1.6 * cw - 1.4 * gw;   // gathered, the jaw gapes; taking hold, it shuts
-    for (const sd of [-1, 1]) for (let i = 0; i <= 9; i++) { const t = i / 9; put(h, d0, -0.8 + 4.4 * t, sd * (wd * (1 - t) + gap * t + 1.0 * Math.sin(Math.PI * t))); }
-    const sw = Math.sin(S.t * 0.8) * 0.5 * wob, ll = 5.4 * (1 - 0.75 * Math.max(cw, gw));   // the lure drawn in
-    for (let i = 1; i <= 5; i++) { const t = i / 5; put(h, d0, 0.4 + ll * t, sw * t * t - 1.4 * Math.sin(Math.PI * t * 0.8)); }   // the stalk, and the lure at its end
   } else if (BTK === 'guard') {
     for (let j = 1; j < sg.length - 1; j += 2) {
       const dj = dir(j), r = segR(j) / sc;
@@ -2382,11 +2369,11 @@ function parts(b) {
     const hw = 1 + 0.45 * cw + 0.3 * gw;
     for (let i = 0; i <= 6; i++) { const a = -1.1 + i / 6 * 2.2; put(h, d0, 1.2 + Math.cos(a) * 1.6, Math.sin(a) * 2.6 * hw); }   // a broad, blunt head
   } else if (BTK === 'mimic') {
-    const Bt = bait(b);
-    for (let i = 1; i <= 5; i++) { const t = i / 5; out.push([h.x + Bt.ux * Bt.L * t + Bt.px * Bt.Hh * Math.sin(t * Math.PI / 2), h.y + Bt.uy * Bt.L * t + Bt.py * Bt.Hh * Math.sin(t * Math.PI / 2)]); }
+    const Bt = bait(b), cu = Bt.L * 0.3, cv = Bt.Hh + 2.2 * wob;   // the rod arches high over and comes down to its tip
+    for (let i = 1; i <= 9; i++) { const t = i / 9, a = 1 - t, u = 2 * a * t * cu + t * t * Bt.L, v = 2 * a * t * cv + t * t * Bt.Hh; out.push([h.x + Bt.ux * u + Bt.px * v, h.y + Bt.uy * u + Bt.py * v]); }
     out.push([(Bt.tx + Bt.x) / 2, Bt.ty + 0.6]);
-    const P = [[1.9, 0], [0, 1.25], [-1.9, 0], [0, -1.25], [1.9, 0]];   // our own outline, level, as ours always is
-    for (let e = 0; e < 4; e++) for (let i = 0; i < 3; i++) { const t = i / 3; out.push([Bt.x + lerp(P[e][0], P[e + 1][0], t), Bt.y + lerp(P[e][1], P[e + 1][1], t)]); }
+    const P = [[1.9, 0], [0, 1.25], [-1.9, 0], [0, -1.25], [1.9, 0]];   // our own outline, level, as ours always is, and as clear (a third value: strong)
+    for (let e = 0; e < 4; e++) for (let i = 0; i < 4; i++) { const t = i / 4; out.push([Bt.x + lerp(P[e][0], P[e + 1][0], t), Bt.y + lerp(P[e][1], P[e + 1][1], t), 1]); }
   }
   return out;
 }
@@ -2441,7 +2428,7 @@ function stepBeast(b, dt) {
   if (!deaf && !S.seal && dS < senseR() && los(h.x, h.y, sub.x, sub.y)) {
     if (b.mode !== 'chase') { b.wh = (b.why || '') + '>' + b.mode; if (S.stage === 'play' && S.t - (b.spT || -99) > 8) { b.spT = S.t; spotted(b, dS); } }
     b.mode = 'chase'; b.tm = 2.5; b.lx = sub.x; b.ly = sub.y; b.homing = false; b.post = null; b.why = 'see'; b.det = true; }
-  // gathered (see GATHER), the nearer it is
+  // ready (see GATHER), the nearer it is
   const GK = GATHER[BTK], can = !deaf && dS < GK.R1 && !S.seal && !(S.t < (S.grace || 0) || (!S.got && S.hold > 0)) && los(h.x, h.y, sub.x, sub.y);
   b.cw = (b.cw || 0) + ((can ? sstep(GK.R1, GK.R2, dS) : 0) - (b.cw || 0)) * (1 - Math.exp(-8 * dt));
   // a warden that has lost the craft off its ground goes back to the middle of it
@@ -2503,13 +2490,6 @@ function stepBeast(b, dt) {
     if (s.keep(ox, oy)) { const dx = s.mx - ox, dy = s.my - oy, dl = Math.hypot(dx, dy) || 1; h.x = ox + dx / dl * 4 * dt; h.y = oy + dy / dl * 4 * dt; }
     else { h.x = ox; h.y = oy; }
     b.vx *= 0.3; b.vy *= 0.3;
-  }
-  if (b.cw > 0) {   // gathered: the body drawn up behind the head, short and crooked
-    const fx = (sub.x - h.x) / (dS || 1), fy = (sub.y - h.y) / (dS || 1), gp0 = C.segGap * T.scale, kk = (1 - Math.exp(-6 * dt)) * b.cw;
-    for (let j = 1; j < b.seg.length; j++) {
-      const z = 1.3 * T.scale * Math.sin(j * 1.25) * Math.min(1, j / 2), px = h.x - fx * j * gp0 * 0.32 - fy * z, py = h.y - fy * j * gp0 * 0.32 + fx * z;
-      b.seg[j].x += (px - b.seg[j].x) * kk; b.seg[j].y += (py - b.seg[j].y) * kk;
-    }
   }
   for (let j = 1; j < b.seg.length; j++) {
     const a = b.seg[j - 1], s = b.seg[j], ex = s.x - a.x, ey = s.y - a.y, el = Math.hypot(ex, ey);
@@ -2774,8 +2754,8 @@ function ping(free) {
     if (inZone('echo', sub.y)) sfx.ret(md + 0.35, v * 0.7);
   }
 }
-// taken: one jolt, and the craft is yanked a few metres off into the dark (deeper if there is water that way, else the
-// way it came at the craft) in DRAG s; then the signal is gone
+// taken: one jolt, and the thing has the craft where it is, its jaws shut and its length round it, for DRAG s; then the
+// signal is gone
 const DRAG = 0.6;
 function die(b) {
   S.stage = 'dead'; S.td = S.t; S.path.push([sub.x, sub.y]); noteSeen();
@@ -2783,13 +2763,8 @@ function die(b) {
   if (B) remember({ n: S.dive, y: B.y, k: 'b' });
   S.best = Math.max(S.best, S.maxD); S.bestC = Math.max(S.bestC || 0, ids);
   try { localStorage.setItem('simhae-best', String(Math.floor(S.best))); localStorage.setItem('simhae-best-c', String(S.bestC)); } catch (e) {}
-  const h = b ? b.seg[0] : null, ha = h ? Math.atan2(sub.y - h.y, sub.x - h.x) : Math.PI / 2, D2 = Math.PI / 2;
-  let best = null;
-  for (const a of [D2, D2 + 0.45, D2 - 0.45, D2 + 0.9, D2 - 0.9, ha, D2 + 1.4, D2 - 1.4]) {
-    const c = cast(sub.x, sub.y, a, 32), free = c < 0 ? 32 : c, sc = free + 4 * Math.sin(a) + (a === ha ? 2 : 0);
-    if (!best || sc > best.sc) best = { a, free, sc };
-  }
-  S.drag = { x0: sub.x, y0: sub.y, ux: Math.cos(best.a), uy: Math.sin(best.a), L: Math.max(2, Math.min(8, best.free - 2.2)), cut: false };
+  const h = b ? b.seg[0] : null;
+  S.drag = { cut: false };
   // where it was last seen means nothing now: it is here. Its old returns go, and the front of it, touching the
   // craft, comes back once, at once, the side toward the craft; that return is what is pulled away with the craft
   becho = becho.filter(e => e.k !== 'b');
@@ -2799,19 +2774,17 @@ function die(b) {
     for (let q = -nq; q <= nq; q++) { const aa = a + Math.PI + q * 0.42; becho.push({ x: s.x + Math.cos(aa) * r, y: s.y + Math.sin(aa) * r, t: S.t, k: 'b', tk: true }); }
   });
   if (b) { b.gw = 1; b.cw = 0; for (const [x, y] of parts(b)) if (Math.hypot(x - sub.x, y - sub.y) < 7) becho.push({ x, y, t: S.t, k: 'b', tk: true }); }
+  if (b) {   // and its length comes round the craft from the head on, more than a turn in 0.3 s, tightening
+    const a0 = Math.atan2(h.y - sub.y, h.x - sub.x), sd = Math.random() < 0.5 ? 1 : -1, R = 4.2 * Math.sqrt(BT.scale);
+    for (let i = 0; i <= 16; i++) { const f = i / 16, a = a0 + sd * f * 2.6 * Math.PI, r = R * (1 - 0.38 * f); becho.push({ x: sub.x + Math.cos(a) * r, y: sub.y + Math.sin(a) * r, t: S.t + f * 0.3, k: 'b', tk: true }); }
+  }
   S.shake = Math.max(S.shake, 7);
   sfx.seize(DRAG);
 }
 function deathStep(dt) {
   const D = S.drag, a = S.t - S.td;
   if (!D) return;
-  if (a < DRAG) {
-    const f = 0.15 * sstep(0, 0.1, a) + 0.85 * Math.pow(Math.max(0, a - 0.1) / (DRAG - 0.1), 2);
-    const nx = D.x0 + D.ux * D.L * f, ny = D.y0 + D.uy * D.L * f, ddx = nx - sub.x, ddy = ny - sub.y;
-    sub.x = nx; sub.y = ny;
-    // its return goes along with the craft, all of it: it has the craft
-    for (const e of becho) if (e.tk) { e.x += ddx; e.y += ddy; }
-  } else if (!D.cut) { D.cut = true; tear(1); sfx.death(); }
+  if (a >= DRAG && !D.cut) { D.cut = true; tear(1); sfx.death(); }
 }
 // given up: the picture breaks up into static, faster and faster, and goes dark at once; then on again, at the title
 const QS = 0.6, QB = 0.4;
@@ -2907,13 +2880,15 @@ function update(dt) {
       const r = segR(j), a = reach(s.x, s.y, r);
       if (a === null) return;
       b.det = true;   // (the bait alone does not give it away)
-      const fr = j < 3, nq = fr ? 2 : 0;   // the front end strong, the length behind it one faint dot a segment
-      for (let q = -nq; q <= nq; q++) { const aa = a + Math.PI + q * 0.42; becho.push({ x: s.x + Math.cos(aa) * r, y: s.y + Math.sin(aa) * r, t: S.t, k: 'b', pid: p.id, bd: !fr }); }
+      if (j < 3) for (let q = -2; q <= 2; q++) { const aa = a + Math.PI + q * 0.42; becho.push({ x: s.x + Math.cos(aa) * r, y: s.y + Math.sin(aa) * r, t: S.t, k: 'b', pid: p.id }); }   // the front end strong
+      else for (let q = -1; q <= 1; q++) {   // the length behind it: only the side the ping came from, a short arc, now and then a dot missed
+        if (Math.random() < 0.1) continue; const aa = a + Math.PI + q * 0.5; becho.push({ x: s.x + Math.cos(aa) * r, y: s.y + Math.sin(aa) * r, t: S.t, k: 'b', pid: p.id, bd: true });
+      }
       hit = true;
     });
-    for (const b of beasts) for (const [x, y] of parts(b)) {   // feelers, legs, jaw, blade: one point each, this ping only
+    for (const b of beasts) for (const [x, y, st] of parts(b)) {   // jaws, feelers, plates, rod: one point each, this ping only (the bait: as the front end)
       if (reach(x, y, 0.3) === null) continue;
-      becho.push({ x, y, t: S.t, k: 'b', pid: p.id, ap: true }); hit = true;
+      becho.push(st ? { x, y, t: S.t, k: 'b', pid: p.id } : { x, y, t: S.t, k: 'b', pid: p.id, ap: true }); hit = true;
     }
     if (hit && !p.heardBeast) { p.heardBeast = true; sfx.becho(0); }
     for (const c of things) if (c.kind === 'ghost' && !c.gone) {   // our own shape, small; a ping puts it out
@@ -2981,7 +2956,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b66';
+const BUILD = 'b67';
 const report = m => { if (errBox.textContent) return; errBox.textContent = say('오류', 'error') + ' (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -3124,7 +3099,7 @@ function draw() {
     if (e.pid) {   // a creature's return: this ping's bright (and restless if it is the thing), the ping before's dim and still
       const now = S.pn === e.pid, life = Math.min(1, (C.hold + C.fade - age) / C.fade);
       if (!now && (e.bd || e.ap)) continue;   // of the ping before, only where its front end was
-      b = (now ? 0.7 + 0.3 * Math.exp(-age / 0.5) : 0.48) * life * (e.bd ? 0.5 : e.ap ? 0.8 : 1);
+      b = (now ? 0.7 + 0.3 * Math.exp(-age / 0.5) : 0.48) * life * (e.bd ? 0.8 : e.ap ? 0.8 : 1);
       s = dot * (e.k === 'g' ? (now ? 1.5 : 1.15) : e.k === 'f' ? (now ? 1.15 : 0.9) : e.ap ? 1.45 : (now ? 1.9 : 1.35)); j = now && e.k === 'b' ? 2 * k : 0;
     }
     else if (e.k === 'g') { b = Math.exp(-age / 1.6); s = dot * 1.5; j = 0; }        // big and calm
@@ -4052,7 +4027,7 @@ const sfx = (() => {
       const rm = src(brown, true), rb = filt('lowpass', 150, 0.7), rg = A.createGain(); rg.gain.value = 1.2; rm.connect(rb); rb.connect(rg);
       this._shape(rg, t, [[0.05, -6], [0.5, -5], [0.7, 0], [1.3, -2], [1.8, -5], [2.1, -12], [2.3, -45]], [pre]); rm.start(t); rm.stop(stop);
     },
-    // it has seen the craft and turns on it: the bigger kinds (BT.scale > 1: fast, keen, guard) roar, the rest wail
+    // it has seen the craft and turns on it: the bigger kinds (BT.scale > 1: keen, guard) roar, the rest wail
     spot(d, p = 0, big) { if (big) this.spotRoar(d, p); else this.spotWail(d, p); },
     // the glass goes out: a soft falling tone
     off() {
