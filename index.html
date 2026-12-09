@@ -2343,7 +2343,7 @@ function parts(b) {
     const o = gw > 0 ? 0.22 : 0.15 + 0.9 * cw;
     for (const sd of [-1, 1]) for (let i = 1; i <= 5; i++) put(h, d0, 0.5 + Math.cos(o) * i * 0.55, sd * (0.3 + Math.sin(o) * i * 0.55));
   }
-  if (BTK === 'keen') {  } else if (BTK === 'keen') {
+  if (BTK === 'keen') {
     [[1.4, 0.5, 0.25], [1.0, 1.1, 0.75]].forEach(([u0, v0, a0], m) => {
       for (const sd of [-1, 1]) {
         let u = u0, v = sd * v0;
@@ -2956,7 +2956,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b67';
+const BUILD = 'b68';
 const report = m => { if (errBox.textContent) return; errBox.textContent = say('오류', 'error') + ' (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
