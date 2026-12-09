@@ -414,6 +414,11 @@ function open(x, y) {
     const d = sdThing(c, x, y);
     if (d < o) o = d;
   }
+  if (castAll) for (const c of movC) {   // (only while a ping is cast: see ping)
+    if (Math.abs(x - c.x) > c.r + 2.5 || Math.abs(y - c.y) > c.r + 2.5) continue;
+    const d = sdThing(c, x, y);
+    if (d < o) o = d;
+  }
   return o;
 }
 function grad(x, y) { const h = 0.15; return [(open(x + h, y) - open(x - h, y)) / (2 * h), (open(x, y + h) - open(x, y - h)) / (2 * h)]; }
@@ -491,7 +496,7 @@ const SETS = {
 };
 // what goes there instead when none of those finds room (a vent, or claw marks, will fit almost anywhere)
 const FALLB = { rock: 'vent', vent: 'vent', silt: 'claw', basalt: 'pillars', bone: 'claw', seep: 'seep', scrap: 'scrap', stalks: 'stalk' };
-let things = [], nearC = [], giants = [], fauna = [], faunaAt = 30, nextC = 30, giantAt = 70, ids = 0, crng = rng(1), log = [], SRCW = null, B = null;
+let things = [], nearC = [], movC = [], castAll = false, giants = [], fauna = [], faunaAt = 30, nextC = 30, giantAt = 70, ids = 0, crng = rng(1), log = [], SRCW = null, B = null;
 const pad2 = n => String(Math.max(0, n | 0)).padStart(2, '0');
 // what is left of an earlier dive goes by that dive's number; so does the one that is not there, once it is known
 const thingName = c => c.prev != null ? say('잠수 ', 'dive ') + pad2(c.prev) + (c.kind === 'cache' ? say(' 상자', ' box') : '') : c.self ? say('잠수 ', 'dive ') + pad2(S.dive) : KIND[c.kind].name;
@@ -746,20 +751,27 @@ function scratch(x, y, sd) {
 // ping). Once only. LOOSE.n of them a dive, off the way down at about even depths, whichever of the three finds room
 const LOOSE = { off: 22, n: 4, g: 5, vmax: 8, dripT: 0.8, snapT: 0.3, touch: 0.35, push: 1.2, minRoll: 12 };
 function tgrad(x, y) { const h = 0.15; return [(terrain(x + h, y) - terrain(x - h, y)) / (2 * h), (terrain(x, y + h) - terrain(x, y - h)) / (2 * h)]; }
+// The first is always a weight, early (35 to 150 m) and close by the way, where nothing that hears is about yet
+// (the thing comes at 300 m): to touch, and see it fall, and hear where it lands, with nothing to pay for it
 function placeLoose() {
-  const y0 = 50, y1 = SRC_Y - 30, V = ['stone', 'drip', 'cable'], o = (crng() * 3) | 0;
+  const y0 = 130, y1 = SRC_Y - 30, V = ['stone', 'drip', 'cable'], o = (crng() * 3) | 0;
   let n = 0;
-  for (let i = 0; i < LOOSE.n; i++) {
-    const a = y0 + (y1 - y0) * i / LOOSE.n, b = y0 + (y1 - y0) * (i + 1) / LOOSE.n;
+  W1 = null;
+  for (const [a, b, w] of [[35, 75, 0.5], [35, 120, 0.8], [35, 120, 1.2], [35, 150, 2], [35, 150, 0], [35, 150, 0]]) if (looseAt('cable', a, b, w, true)) { n = 1; break; }
+  if (!n) for (const v of ['drip', 'stone']) if (looseAt(v, 35, 150, 0, true)) { n = 1; break; }   // no rock overhead to hang one from: another loose one, as early
+  for (let i = n; i < LOOSE.n; i++) {
+    const a = y0 + (y1 - y0) * (i - n) / (LOOSE.n - n), b = y0 + (y1 - y0) * (i - n + 1) / (LOOSE.n - n);
     for (let j = 0; j < 3; j++) if (looseAt(V[(o + i + j) % 3], a, b)) { n++; break; }
   }
   for (let k = 0; n < LOOSE.n && k < 12; k++) if (looseAt(V[(o + k) % 3], y0, y1)) n++;   // a stretch with no room for one: anywhere else
 }
-function looseAt(v, a, b) {
-  for (let k = 0; k < 140; k++) {
-    const y = a + crng() * (b - a), side = crng() < 0.5 ? -1 : 1, x = axis(y) + side * (3 + crng() * Math.min(halfW(y, side) + 6, LOOSE.off));
+let W1 = null;   // the first weight's floor: where it will land (nothing that hears is set down near it, see setupGuard)
+function looseAt(v, a, b, near, first) {   // near: no farther from the middle of the way than that share of its half-width
+  for (let k = 0; k < (first ? 400 : 140); k++) {
+    const y = a + crng() * (b - a), side = crng() < 0.5 ? -1 : 1, x = axis(y) + side * (near ? 1 + crng() * halfW(y, side) * near : 3 + crng() * Math.min(halfW(y, side) + 6, LOOSE.off));
     if (terrain(x, y) < 2.5) continue;
     const c = v === 'drip' ? dripAt(x, y) : v === 'cable' ? cableAt(x, y) : stoneAt(x, y);
+    if (c && first) { const q = c.w || c, f = floorBelow(q.x, q.y + 1, 140); if (f == null || f - q.y > 60) continue; W1 = { x: q.x, y: f }; }
     if (c) { c.loose = v; c.st = 'set'; things.push(c); if (c.w) { c.w.loose = 'weight'; c.w.st = 'hang'; things.push(c.w); } return true; }
   }
   return false;
@@ -872,6 +884,10 @@ function looseStep() {
         c.vy = Math.min(LOOSE.vmax, (c.vy || 0) + LOOSE.g * dt); c.y += c.vy * dt;
         if (terrain(c.x, c.y + hb) < 0) { for (let k = 0; k < 40 && terrain(c.x, c.y + hb) < 0; k++) c.y -= 0.1; rest = [c.x, c.y + hb]; }
       }
+      if (dd < 45 && S.t >= (c.trT || 0)) {   // what it stirs up as it goes, seen without a ping
+        c.trT = S.t + 0.1;
+        for (let k = 0; k < 2; k++) becho.push({ x: c.x + (Math.random() - 0.5) * 2 * c.r, y: c.y + (Math.random() - 0.5) * 2 * c.r, t: S.t, k: 'u', vx: -(c.vx || 0) * 0.1, vy: -(c.vy || 0) * 0.1 });
+      }
       if (rest) land(c, rest[0], rest[1]);
     }
   }
@@ -957,16 +973,17 @@ function swayStalk(c, pts, dm) {
 function genThings() {
   while (nextC < Math.min(sub.y + 130, SRC_Y - 25)) {
     const y0 = nextC, S3 = SETS[BIO], set = y0 < 120 ? S3[0] : y0 < 300 ? S3[1] : S3[2];
-    nextC += 50 + crng() * 30;
+    nextC += 100 + crng() * 50;
     placeThing(set[(crng() * set.length) | 0], y0) || placeThing(FALLB[BIO], y0) || placeThing('vent', y0);
-    if (BI.ex && y0 + 28 < SRC_Y - 25) placeThing(BI.ex, y0 + 28, 20);
+    if (BI.ex && y0 + 50 < SRC_Y - 25 && crng() < 0.5) placeThing(BI.ex, y0 + 50, 20);
   }
   if (things.length > 60) things = things.filter(c => c.y > sub.y - 250 || c.tb);
   nearC = things.filter(c => (c.solid || c.carve) && Math.abs(c.y - sub.y) < 75 + c.r && Math.abs(c.x - sub.x) < 80 + c.r);
+  movC = things.filter(c => c.loose && c.st === 'move' && Math.abs(c.y - sub.y) < 75 + c.r && Math.abs(c.x - sub.x) < 80 + c.r);   // falling or rolling: nothing for the hull, but a ping finds it
 }
 // the arms, pockets and links that are not the way down get theirs all at once
 function sideThings() {
-  for (const t of TB) if (t.kind !== 'main') for (let s = 30; s < t.len - 20; s += 55 + crng() * 25) {
+  for (const t of TB) if (t.kind !== 'main') for (let s = 40; s < t.len - 20; s += 110 + crng() * 50) {
     const [, y] = tubeAt(t, s), S3 = SETS[BIO], set = y < 120 ? S3[0] : y < 300 ? S3[1] : S3[2], n0 = things.length;
     placeThing(set[(crng() * set.length) | 0], s, 20, null, t);
     for (let i = n0; i < things.length; i++) things[i].tb = true;
@@ -1015,6 +1032,7 @@ function hitThing(c, pts, ox, oy) {
   c.seen = S.t;
   if (c.kind === 'ghost') { if (!c.self && !c.gone) c.gone = S.t + 0.7; return; }
   if (c.id || c.kind === 'sos') return;   // (the buoy is not scanned: it is picked up)
+  if (c.loose) { if (!c.nm) { c.nm = true; c.lab = S.t; } return; }   // a loose one is not a contact: its name, at the first return, and no number
   if (KNOWN.has(c.kind)) { identify(c); return; }   // a kind known before (this dive or any): known at the first return
   const F = surf(c);
   let add = 0;
@@ -1541,8 +1559,8 @@ function phaseStep() {
   otherStep();
   fallStep(S.dt);
   secStep();
-  if (S.phase === 0 && sub.y > faunaAt) { faunaAt = sub.y + 40 + Math.random() * 30; newFauna(); }
-  if (S.phase === 0 && sub.y > giantAt) { giantAt += BIO === 'bone' ? 70 + Math.random() * 35 : 140 + Math.random() * 60; newGiant(!S.g1); S.g1 = true; }
+  if (S.phase === 0 && sub.y > faunaAt) { faunaAt = sub.y + 90 + Math.random() * 50; newFauna(); }
+  if (S.phase === 0 && sub.y > giantAt) { giantAt += BIO === 'bone' ? 120 + Math.random() * 50 : 210 + Math.random() * 90; newGiant(!S.g1); S.g1 = true; }
   if (S.phase === 1 && S.t >= S.oddT) {
     S.oddT = S.t + (7 + Math.random() * 9) * Math.max(0.45, 1.25 - S.dread);
     const r = Math.random();
@@ -2240,7 +2258,7 @@ function reset(sd, at, force) {
   sub.y = at && at.y > 3 ? at.y : 3; sub.x = at && at.y > 3 ? at.x : axis(sub.y); sub.vx = sub.vy = 0;
   cam.x = sub.x; cam.y = sub.y;
   pings = []; becho = []; touches = []; beasts = []; pend = []; mimics = []; rings = []; S.lisT = 0;
-  things = []; nearC = []; giants = []; fauna = []; faunaAt = 24 + Math.random() * 10; nextC = 30; giantAt = 40 + Math.random() * 20; ids = 0; crng = rng(seed + 7); log = []; B = null; clouds = [];
+  things = []; nearC = []; giants = []; fauna = []; faunaAt = 60 + Math.random() * 20; nextC = 80; giantAt = 40 + Math.random() * 20; ids = 0; crng = rng(seed + 7); log = []; B = null; clouds = [];
   S.met = new Set(); S.newC = null; S.flow = 0;
   S.path = [[sub.x, sub.y]]; S.gi = -1; S.wall = new Map();
   S.lis = 0; S.still = 0; S.hum = null; S.hiss = false; ear.fill(0); for (const r of hist) r.fill(0); earQ = []; EARL.clear();
@@ -2503,6 +2521,7 @@ function setupGuard() {
   for (let k = 0; k < 60; k++) {
     const y = 130 + r() * Math.max(40, SRC_Y - 230), sd = r() < 0.5 ? -1 : 1, x = axis(y) + sd * Math.max(7, Math.min(halfW(y, sd) * 0.7, 8 + r() * 12));
     if (k < 50 && (terrain(x, y) < 3 || halfW(y, sd) < 11 || ROOTS.some(q => Math.abs(q - y) < 30))) continue;
+    if (W1 && Math.hypot(x - W1.x, y - W1.y) < 75) continue;   // (out of earshot of the first weight's fall)
     const b = newBeast(x, y); b.guard = { x, y, R: 30, rx: 14, ry: 8 }; b.mode = 'roam'; beasts.push(b); return;
   }
 }
@@ -2652,7 +2671,7 @@ function ping(free) {
   S.queued = false; S.still = 0;
   const n = C.rays, d = new Float32Array(n), hits = [];
   const rr = S.inFall ? C.range * FALLK : C.range;
-  for (let i = 0; i < n; i++) d[i] = cast(sub.x, sub.y, i / n * TAU, rr);
+  castAll = true; for (let i = 0; i < n; i++) d[i] = cast(sub.x, sub.y, i / n * TAU, rr); castAll = false;
   for (const c of clouds) {   // a cloud: the ray ends at its near edge in a scatter of grains, and shows nothing past it
     const r = cloudR(c), dx = c.x - sub.x, dy = c.y - sub.y, dc = Math.hypot(dx, dy);
     if (r < 0.5) continue;
@@ -2733,7 +2752,7 @@ function ping(free) {
       becho.push({ x, y, t: S.t + r / C.ps, vx: s.ux * f * 2.2, vy: s.uy * f * 2.2, k: 'u' });
     }
   }
-  for (const c of nearC) {
+  for (const c of nearC.concat(movC)) {
     let m = 0, dm = 1e9;
     const pts = [];
     for (let i = 0; i < n; i++) {
@@ -2944,7 +2963,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b73';
+const BUILD = 'b75';
 const report = m => { if (errBox.textContent) return; errBox.textContent = say('오류', 'error') + ' (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -3188,8 +3207,8 @@ function marks(X, Y, k, ppm) {
     if (x < -80 || y < -80 || x > SW + 80 || y > SH + 80) continue;
     const since = S.t - c.seen, lab = S.t - c.lab;
     if (c.kind === 'sos') continue;   // the buoy: no corners, no track; what it is, its call says
-    if (c.id && lab > 3.5) { if (!c.seg && !c.mob) { g.fillStyle = `rgba(${INK},0.22)`; g.fillRect(x - 1.5 * k, y - 1.5 * k, 3 * k, 3 * k); } continue; }
-    let a = c.id ? 1 - lab / 3.5 : since < 2 ? 1 - since / 2 : 0;
+    if ((c.id || c.nm) && lab > 3.5) { if (!c.seg && !c.mob) { g.fillStyle = `rgba(${INK},0.22)`; g.fillRect(x - 1.5 * k, y - 1.5 * k, 3 * k, 3 * k); } continue; }
+    let a = c.id || c.nm ? 1 - lab / 3.5 : since < 2 ? 1 - since / 2 : 0;
     if (a <= 0) continue;
     if (c.kind === 'ghost' && !c.self) a *= Math.random() < 0.3 ? 0.2 : 1;
     const s = ((c.kind === 'sos' ? 1.3 : c.r) * (c.seg || c.mob ? 1 : 0.85) + 1.2) * ppm, e = Math.min(10 * k, s * 0.35);
@@ -3198,7 +3217,7 @@ function marks(X, Y, k, ppm) {
     for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { g.moveTo(x + sx * s, y + sy * (s - e)); g.lineTo(x + sx * s, y + sy * s); g.lineTo(x + sx * (s - e), y + sy * s); }
     g.stroke();
     g.fillStyle = `rgba(${INK},${a * 0.85})`; g.font = `${Math.round(13 * k)}px ${KOR}`; g.textAlign = 'left'; g.textBaseline = 'bottom';
-    const txt = c.id ? say('접촉 ', 'contact ') + pad2(c.id) + ' · ' + thingName(c) : c.kind === 'ghost' ? KIND.ghost.name : '';
+    const txt = c.id ? say('접촉 ', 'contact ') + pad2(c.id) + ' · ' + thingName(c) : c.nm ? thingName(c) : c.kind === 'ghost' ? KIND.ghost.name : '';
     const tw = g.measureText(txt).width;
     let lx = Math.max(40 * k, Math.min(x - s, SW - 52 * k - tw)), ly = y - s - 4 * k;
     if (txt && lx + tw > tagX && ly > tagY - 14 * k && ly - 15 * k < tagY + 14 * k) {
@@ -4118,14 +4137,14 @@ const sfx = (() => {
       else if (v === 'cable') { this.clang(6, 0, 0.25); const o = A.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(190, t); o.frequency.exponentialRampToValueAtTime(70, t + 0.3); const lp = filt('lowpass', 900); o.connect(lp); env(lp, t, 0.005, 0.06, 0.3, [Mo]); o.start(t); o.stop(t + 0.4); }
       else { const s = src(brown), lp = filt('lowpass', 300); s.connect(lp); env(lp, t, 0.08, 0.5, 0.5, [Mo]); s.start(t); s.stop(t + 0.7); }
     },
-    // one come to rest: as loud as a ping, a crash of rock on rock and the long rumble after it; duller the farther
+    // one come to rest: a heavy crash of rock on rock, a deep boom under it and the long rumble after; heard far, duller the farther
     crash(d, p = 0) {
-      if (!A) return; const t = A.currentTime, v = Math.max(0.12, 1 - d / 220), pn = A.createStereoPanner ? A.createStereoPanner() : null, out = pn ? [pn, wet] : [M, wet];
+      if (!A) return; const t = A.currentTime, v = Math.max(0.2, 1 - d / 320), pn = A.createStereoPanner ? A.createStereoPanner() : null, out = pn ? [pn, wet] : [M, wet];
       if (pn) { pn.pan.value = p; pn.connect(M); }
-      const s = src(brown), lp = filt('lowpass', Math.max(260, 1400 - d * 5)); s.connect(lp); env(lp, t, 0.004, 1.1 * v, 1.3, out); s.start(t); s.stop(t + 1.6);
-      const w = src(white), bp = filt('bandpass', Math.max(500, 1800 - d * 6), 0.8); w.connect(bp); env(bp, t, 0.002, 0.25 * v, 0.25, out); w.start(t); w.stop(t + 0.4);
-      const o = A.createOscillator(); o.frequency.setValueAtTime(48, t); o.frequency.exponentialRampToValueAtTime(30, t + 0.8); env(o, t, 0.005, 0.5 * v, 0.9, out); o.start(t); o.stop(t + 1);
-      const r = src(brown, true), rl = filt('lowpass', 150); r.connect(rl); env(rl, t + 0.15, 0.3, 0.5 * v, 2.4, out); r.start(t); r.stop(t + 3.2);
+      const s = src(brown), lp = filt('lowpass', Math.max(260, 1400 - d * 5)); s.connect(lp); env(lp, t, 0.004, 1.8 * v, 1.5, out); s.start(t); s.stop(t + 1.6);
+      const w = src(white), bp = filt('bandpass', Math.max(500, 1800 - d * 6), 0.8); w.connect(bp); env(bp, t, 0.002, 0.45 * v, 0.3, out); w.start(t); w.stop(t + 0.4);
+      const o = A.createOscillator(); o.frequency.setValueAtTime(48, t); o.frequency.exponentialRampToValueAtTime(30, t + 0.8); env(o, t, 0.005, 0.9 * v, 1.2, out); o.start(t); o.stop(t + 1.4);
+      const r = src(brown, true), rl = filt('lowpass', 150); r.connect(rl); env(rl, t + 0.15, 0.3, 0.8 * v, 3.0, out); r.start(t); r.stop(t + 3.8);
     },
     // a knock on rock, far off: duller the farther
     knock(d, delay = 0) {
