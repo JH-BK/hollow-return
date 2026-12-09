@@ -1005,7 +1005,6 @@ function identify(c) {
   c.id = ++ids; c.lab = S.t; log.push(thingName(c)); sfx.chime();
   if (KIND[c.kind] && !KNOWN.has(c.kind)) { KNOWN.add(c.kind); try { localStorage.setItem('simhae-known', JSON.stringify([...KNOWN])); } catch (e) {} }
   if (c.past && !c.past.kn) { c.past.kn = 1; try { localStorage.setItem('simhae-past', JSON.stringify(past)); } catch (e) {} }   // and what is left of an earlier dive, once found, stays found
-  if (c.mob) S.fid = (S.fid || 0) + 1;   // the small ones are logged, but knowing them brings nothing on
 }
 // a ping's returns off a thing: [x, y, r, ...] where its rays ended on it, each lighting r around it, from (ox, oy).
 // Only the faces turned toward the ping are lit, so a thin thing is not seen through
@@ -1520,9 +1519,9 @@ function finish(kind) {
   S.best = Math.max(S.best, S.maxD); S.bestC = Math.max(S.bestC || 0, ids);
   try { localStorage.setItem('simhae-best', String(Math.floor(S.best))); localStorage.setItem('simhae-best-c', String(S.bestC)); } catch (e) {}
 }
-// exploration turns into dread: depth and every logged contact push it on, and it never goes back
+// going down turns into dread: depth alone pushes it on (what has been made out does not), and it never goes back
 function phaseStep() {
-  S.dread = Math.max(S.dread, sub.y / 600 + (ids - (S.fid || 0)) * 0.05);
+  S.dread = Math.max(S.dread, sub.y / 600);
   const ph = S.got ? 2 : S.dread >= 0.3 ? 1 : 0;
   if (ph > S.phase) {
     S.phase = ph;
@@ -2247,7 +2246,7 @@ function reset(sd, at, force) {
   S.met = new Set(); S.newC = null; S.flow = 0;
   S.path = [[sub.x, sub.y]]; S.gi = -1; S.wall = new Map();
   S.lis = 0; S.still = 0; S.hum = null; S.hiss = false; ear.fill(0); for (const r of hist) r.fill(0); earQ = []; EARL.clear();
-  S.dread = 0; S.fid = 0; S.phase = 0; S.g1 = false; S.glitch = 0; S.oddT = 0; S.pn = 0; S.quake = null; S.hbT = 0;
+  S.dread = 0; S.phase = 0; S.g1 = false; S.glitch = 0; S.oddT = 0; S.pn = 0; S.quake = null; S.hbT = 0;
   S.got = S.carry = false; S.gy = 0; S.calm = 0; S.grace = 0; S.hold = 0; S.dh = 0; S.bT = 0; S.pulse = null; S.hintT = -99; S.end = null; S.onCraft = false; S.off = 0; S.drag = null; S.black = 0;
   S.cd = 0; S.queued = false; S.maxD = sub.y; S.intf = 0;
   const sd2 = crng() < 0.5 ? -1 : 1, rc = CAV.find(c => c.real);
@@ -2962,7 +2961,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b62';
+const BUILD = 'b63';
 const report = m => { if (errBox.textContent) return; errBox.textContent = say('오류', 'error') + ' (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
