@@ -2327,7 +2327,7 @@ const segR = j => (BT.body ? BT.body(j / (BT.segN - 1)) : 1.5 * (1 - j / BT.segN
 // guard: plates standing off its back and flanks, and a broad blunt head, on a body thicker than the rest. mimic: a rod
 // arching from its head, and the bait hung on it (see bait). Making ready (b.cw, see GATHER) each sets itself at
 // the craft, plainly, and those points come back as clear as its front end: the jaws open longer and gape wide (the
-// still one's flung open), the feelers come forward and reach further, the plates stand tall, the bait comes in.
+// still one's flung open), the feelers come forward and reach further, the plates stand up, the bait comes in.
 // Taking hold (b.gw), where it is, nothing first: the jaws shut on the craft's sides, the feelers' tips come down on
 // it, the plates come down and forward
 function parts(b) {
@@ -2371,11 +2371,11 @@ function parts(b) {
   } else if (BTK === 'guard') {
     for (let j = 1; j < sg.length - 1; j += 2) {
       const dj = dir(j), r = segR(j) / sc;
-      const up = 3.0 * cw - 2.5 * gw;   // ready, the plates stand tall; taking hold, they come down
+      const up = 1.5 * cw - 1.0 * gw;   // ready, the plates stand right up; taking hold, they come down
       const fw = 1.6 * cw + 1.0 * gw;   // and lean forward, every one a point at the craft
       for (const sd of [-1, 1]) { put(sg[j], dj, 0.5 + fw, sd * (r + 1.5 + up)); clear(); put(sg[j], dj, -0.4 + fw * 0.4, sd * (r + 0.9 + up * 0.7)); clear(); put(sg[j], dj, 1.1 + fw * 0.2, sd * (r + 0.7 + up * 0.5)); clear(); }
     }
-    const hw = 1 + 0.8 * cw - 0.7 * gw;
+    const hw = 1 + 0.45 * cw - 0.35 * gw;
     for (let i = 0; i <= 6; i++) { const a = -1.1 + i / 6 * 2.2; put(h, d0, 1.2 + Math.cos(a) * 1.6, Math.sin(a) * 2.6 * hw); clear(); }   // a broad, blunt head
   } else if (BTK === 'mimic') {
     const Bt = bait(b), cu = Bt.L * 0.3, cv = Bt.Hh + 2.2 * wob;   // the rod arches high over and comes down to its tip
@@ -2960,7 +2960,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b71';
+const BUILD = 'b72';
 const report = m => { if (errBox.textContent) return; errBox.textContent = say('오류', 'error') + ' (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
