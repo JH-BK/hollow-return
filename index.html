@@ -2828,7 +2828,7 @@ function update(dt) {
   if (S.off && S.t - S.off > 0.5) { S.off = 0; reset(); S.stage = 'power'; S.tp = S.t + 0.25; S.next = 'title'; }
   if (S.stage === 'power' && S.t - S.tp > 0.75) {
     if (S.next === 'phones') { S.stage = 'phones'; S.tp = S.t; }
-    else if (S.next === 'title') { S.stage = 'title'; S.tp = S.t; S.tpg = S.t + 0.6; cam.x = sub.x; cam.y = sub.y + camTitle(); }
+    else if (S.next === 'title') { S.stage = 'title'; S.tp = S.t; S.tpg = S.t + 0.6; cam.x = sub.x; cam.y = sub.y + camTitle(); freshen(); }
     else { S.fromT = false; beginDive(); }
   }
   if (S.stage === 'title' && S.t >= S.tpg) { S.tpg = S.t + 3.6; ping(true); }
@@ -2963,7 +2963,16 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b75';
+const BUILD = 'b76';
+// a newer page than this one is up: go to it, between dives only (a phone keeps the old page a while, and an open tab
+// keeps it for good). Asked at load, on coming back to the tab, and back at the title after a dive
+function freshen() {
+  if (!/^https?:$/.test(location.protocol) || !['standby', 'title', 'phones', 'power'].includes(S.stage)) return;
+  fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? r.text() : '').then(s => {
+    const m = s.match(/const BUILD = '([a-z0-9]+)'/);
+    if (m && m[1] !== BUILD && !location.search.includes('b=' + m[1]) && ['standby', 'title', 'phones', 'power'].includes(S.stage)) location.replace(location.pathname + '?b=' + m[1]);
+  }).catch(() => {});
+}
 const report = m => { if (errBox.textContent) return; errBox.textContent = say('오류', 'error') + ' (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -4076,10 +4085,13 @@ const sfx = (() => {
         const q = A.createOscillator(); q.frequency.value = f; env(q, t, 0.003, g * (0.4 + k), 1.6, [Mo, wet]); q.start(t); q.stop(t + 1.8);
       }
     },
-    // found: three low notes, the last one a little flat
+    // found: three notes, the last one a little flat; each a struck bell's tone with its overtones, high enough and loud
+    // enough to come through a phone's speaker over the hum (the low 220 Hz one it was did not)
     found() {
       if (!A) return; const t = A.currentTime;
-      [[220, 0], [330, 0.35], [311, 0.7]].forEach(([f, dt]) => { const o = A.createOscillator(); o.frequency.value = f; env(o, t + dt, 0.02, 0.08, 2.2, [Mo, wet]); o.start(t + dt); o.stop(t + dt + 2.4); });
+      [[440, 0], [660, 0.3], [622, 0.6]].forEach(([f, dt]) => {
+        for (const [m, g] of [[1, 0.22], [2, 0.08], [3, 0.035], [0.5, 0.09]]) { const o = A.createOscillator(); o.frequency.value = f * m; env(o, t + dt, 0.008, g, dt < 0.5 ? 1.4 : 2.4, [Mo, wet]); o.start(t + dt); o.stop(t + dt + 2.6); }
+      });
     },
     // a seep breathing out: a low roar of bubbles that swells, holds and falls away, and the fizz on top of it
     gush(d, p = 0) {
@@ -4292,7 +4304,8 @@ addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
 addEventListener('blur', () => { keys.clear(); ptrs.clear(); });
 // another tab or app in front: the game stops drawing, so the sound stops too; a dive under way is paused, so that
 // on coming back it does not go on at once
-document.addEventListener('visibilitychange', () => { if (document.hidden) { pause(); keys.clear(); ptrs.clear(); } sfx.hush(document.hidden || S.pause); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { pause(); keys.clear(); ptrs.clear(); } else freshen(); sfx.hush(document.hidden || S.pause); });
+setTimeout(freshen, 1500);
 
 /* ---------- boot ---------- */
 function start(d) {
