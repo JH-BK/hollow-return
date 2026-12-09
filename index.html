@@ -2962,7 +2962,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b60';
+const BUILD = 'b61';
 const report = m => { if (errBox.textContent) return; errBox.textContent = say('오류', 'error') + ' (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -3880,13 +3880,13 @@ const sfx = (() => {
     },
     // the signal from below: a ping like ours, from the box down there, the same ping it gives once it is taken; the
     // farther, the fainter and the softer its start (right by it, as loud as once it is taken). A false one is that
-    // ping sung a little wrong: lower, longer and wavering, the more so the plainer it is (fake: 0 ours, 0.25 a
-    // shade, 1 plainly)
+    // ping sung wrong: lower, longer, and wobbling six times a second, by a quarter of a tone before it is known and
+    // nearly a whole tone after (fake: 0 ours, 0.25 a shade, 1 plainly)
     signal(d, fake) {
       fake = +fake || 0;
       if (!A) return; const t = A.currentTime, f = Math.max(0, 1 - d / 450), len = 1 + 0.4 * fake, o = A.createOscillator(), lp = filt('lowpass', 700 + 1800 * f);
       o.frequency.setValueAtTime(1250 - 35 * fake, t); o.frequency.exponentialRampToValueAtTime(1070 - 90 * fake, t + len);
-      if (fake) { const w = A.createOscillator(), wg = A.createGain(); w.frequency.value = 5.3; wg.gain.value = 9 * fake; w.connect(wg); wg.connect(o.frequency); w.start(t); w.stop(t + len + 0.5); }
+      if (fake) { const w = A.createOscillator(), wg = A.createGain(); w.frequency.value = 6; wg.gain.value = 100 * fake; w.connect(wg); wg.connect(o.frequency); w.start(t); w.stop(t + len + 0.5); }
       o.connect(lp); env(lp, t, 0.01 + 0.06 * (1 - f), 0.05 + 0.15 * f, 1.3 + 0.3 * fake, [M, wet]); o.start(t); o.stop(t + len + 0.5);
     },
     // the thing, roused: a low torn bellow from where it is, swelling for a second and dying over three
