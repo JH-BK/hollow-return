@@ -40,7 +40,7 @@ const C = {
   subR: 1.1, acc: 7.5, drag: 1.5, vmax: 4.6, bumpV: 1.1,
   ps: 42, range: 46, cd: 1.4, rays: 600, fade: 1.8, hold: 7, nzFar: 45,
   hearPing: 200, hearBump: 30, callSpeed: 55,
-  hunt: 9.0, chase: 4.6, drift: 2.2, roam: 1.0, search: 3.0, rockK: 0.5,
+  hunt: 9.0, chase: 4.6, drift: 2.2, roam: 1.0, search: 3.0, rockK: 0.5, deafR: 10, deafT: 3,
   senseMin: 3, senseMax: 12, nearR: 20, catchR: 2.0, searchT: 18, searchR: 18, huntErr: 0.02, leash: 140, segN: 11, segGap: 1.25, jumpMin: 60,
 };
 
@@ -889,6 +889,14 @@ function land(c, x, y) {
 // as loud as a ping, from where it came to rest: heard by the thing (law 1), drawn as a sound's rings, in the ear
 function bang(x, y, c) {
   hear(x, y, C.hearPing, true);
+  for (const b of beasts) {   // right by it, deaf a moment: it stops and knows nothing; then it goes to where that was
+    const bh = b.seg[0], db = Math.hypot(bh.x - x, bh.y - y);
+    if (b.dorm || db > C.deafR) continue;
+    b.deaf = S.t + C.deafT;
+    if (!lurks(b)) { b.mode = 'hunt'; b.tx = x; b.ty = y; b.why = 'deaf'; b.homing = false; b.post = null; }
+    const dd = Math.hypot(bh.x - sub.x, bh.y - sub.y);
+    if (dd < 120) earAdd(bh.x, bh.y, 1.2, 120, 1, b);   // (no sound of its own: what is heard is the fall)
+  }
   const d = Math.hypot(x - sub.x, y - sub.y);
   if (d < BR + 80) rings.push({ x, y, t: S.t, off: 0, ph: Math.random() * TAU, loud: true });
   earQ.push({ x, y, t: S.t, lv: 1.6, r: C.hearPing, s: c });
@@ -2269,7 +2277,8 @@ function reset(sd, at, force) {
 //   1. it goes to where a sound was made. The one loud sound, a ping, is heard far (C.hearPing m) and brings it fast
 //      (near twice the craft flat out), true to the spot, and it casts about there long and wide (C.searchT s,
 //      C.searchR m): a ping is to be paid for. So does a loose one coming to rest (see LOOSE). A faint sound (a
-//      knock on rock, what calls) brings it slowly. The engine makes none
+//      knock on rock, what calls) brings it slowly. The engine makes none. A loose one coming down right by it
+//      (C.deafR m) leaves it deaf C.deafT s: it stops and knows nothing, then goes to where that was (see bang)
 //   2. near, nothing between, it comes straight at the craft, sound or none. How near is how fast the craft goes:
 //      C.senseMin m held still, up to C.senseMax m flat out (senseR)
 //   3. coming at the craft it is as quick as the craft flat out, every one of them: it is not outrun, only lost.
@@ -2402,6 +2411,7 @@ function hear(x, y, rad, loud, soft, v, nojump) {
   for (const b of beasts) {
     const h = b.seg[0], d = Math.hypot(h.x - x, h.y - y);
     if (b.dorm) { if (loud && d < 14) wakeTrap(b); continue; }
+    if (S.t < (b.deaf || 0)) continue;   // deaf a moment (see bang)
     if (lurks(b)) continue;
     if (d > rad * (BT.ear || 1) || b.mode === 'chase') continue;
     if (b.guard && Math.hypot(x - b.guard.x, y - b.guard.y) > b.guard.R + 10) continue;   // the warden hears only what is made on its ground
@@ -2417,13 +2427,13 @@ function senseR() { return C.senseMin + (C.senseMax - C.senseMin) * Math.min(1, 
 function stepBeast(b, dt) {
   if (b.dorm) return;
   const T = BT, h = b.seg[0], dS = Math.hypot(sub.x - h.x, sub.y - h.y), dk = Math.min(1, sub.y / 600), spS = Math.hypot(sub.vx, sub.vy);
-  const G = b.guard, dL = G ? Math.hypot(sub.x - G.x, sub.y - G.y) : 0;
+  const G = b.guard, dL = G ? Math.hypot(sub.x - G.x, sub.y - G.y) : 0, deaf = S.t < (b.deaf || 0);
   // law 2: near, it comes straight at the craft, quiet or not; the faster the craft, the farther off it knows it
-  if (!S.seal && dS < senseR() && los(h.x, h.y, sub.x, sub.y)) {
+  if (!deaf && !S.seal && dS < senseR() && los(h.x, h.y, sub.x, sub.y)) {
     if (b.mode !== 'chase') b.wh = (b.why || '') + '>' + b.mode;
     b.mode = 'chase'; b.tm = 2.5; b.lx = sub.x; b.ly = sub.y; b.homing = false; b.post = null; b.why = 'see'; b.det = true; }
   // gathered (see GATHER), the nearer it is
-  const GK = GATHER[BTK], can = dS < GK.R1 && !S.seal && !(S.t < (S.grace || 0) || (!S.got && S.hold > 0)) && los(h.x, h.y, sub.x, sub.y);
+  const GK = GATHER[BTK], can = !deaf && dS < GK.R1 && !S.seal && !(S.t < (S.grace || 0) || (!S.got && S.hold > 0)) && los(h.x, h.y, sub.x, sub.y);
   b.cw = (b.cw || 0) + ((can ? sstep(GK.R1, GK.R2, dS) : 0) - (b.cw || 0)) * (1 - Math.exp(-8 * dt));
   // a warden that has lost the craft off its ground goes back to the middle of it
   if (G && b.mode === 'search' && Math.hypot(h.x - G.x, h.y - G.y) > G.R + 16) { b.mode = 'drift'; b.tx = G.x; b.ty = G.y; }
@@ -2433,7 +2443,7 @@ function stepBeast(b, dt) {
     // law 3: at its chase pace (at any depth), to the craft while it sees it; when it does not, to where it saw it last,
     // and having got there or after a moment, it casts about there
     sp = T.chase;
-    if (dS <= senseR() * 1.4 && los(h.x, h.y, sub.x, sub.y)) { b.lx = sub.x; b.ly = sub.y; b.tm = 2.5; }
+    if (!deaf && dS <= senseR() * 1.4 && los(h.x, h.y, sub.x, sub.y)) { b.lx = sub.x; b.ly = sub.y; b.tm = 2.5; }
     else { b.tm -= dt; if (b.tm <= 0 || Math.hypot(b.lx - h.x, b.ly - h.y) < 2) { b.mode = 'search'; b.tx = b.lx; b.ty = b.ly; b.tm = C.searchT; } }
     tx = b.lx; ty = b.ly;
   } else if (b.mode === 'hunt' || b.mode === 'drift') {
@@ -2471,7 +2481,7 @@ function stepBeast(b, dt) {
     if (lurks(b)) { const P = b.home, dh = Math.hypot(P.x - h.x, P.y - h.y); tx = P.x; ty = P.y; sp = dh > 1.2 ? T.drift : 0; }   // the mimic to its place
   }
   if (open(h.x, h.y) < 0) sp *= C.rockK;
-  if (S.t < (b.feed || 0)) sp = 0;
+  if (S.t < (b.feed || 0) || deaf) sp = 0;
   if (S.t < (S.grace || 0) || (!S.got && S.hold > 0)) sp = Math.min(sp, C.roam);   // while the box comes loose, and a moment after, it only stirs
   const dx = tx - h.x, dy = ty - h.y, dl = Math.hypot(dx, dy) || 1, k = 1 - Math.exp(-(T.turn || 2.2) * dt);
   b.vx += (dx / dl * sp - b.vx) * k; b.vy += (dy / dl * sp - b.vy) * k;
@@ -2961,7 +2971,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b63';
+const BUILD = 'b64';
 const report = m => { if (errBox.textContent) return; errBox.textContent = say('오류', 'error') + ' (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -4225,7 +4235,7 @@ function start(d) {
   requestAnimationFrame(frame);
 }
 window.claude?.hot?.snapshot?.(() => ({ seed, x: sub.x, y: sub.y, best: S.best, b: beasts.map(b => [b.seg[0].x, b.seg[0].y]) }));
-window.__dive = { S, sub, cam, C, ping, sdThing, get CAVS() { return CAV; }, becho_dbg: () => becho, open, update, axis, fallback, get beasts() { return beasts; }, get pings() { return pings; }, get things() { return things; }, get giants() { return giants; }, get fauna() { return fauna; }, newFauna, stepFauna, rayPts, faunaPts, spook, ledge, floorAt, safeAt, get ids() { return ids; }, newGiant, spawnGhost, genThings, placeThing, KIND, take, drop, get SRCW() { return SRCW; }, nearC_dbg: () => nearC.map(c => c.kind + '@' + c.x.toFixed(1) + ',' + c.y.toFixed(1)).join(' '), get log() { return log; }, get B() { return B; }, finish, keys, reset, place, newBeast, ear, hist, earAdd, EARL, earName, get past() { return past; }, forget() { past = []; try { localStorage.removeItem('simhae-past'); } catch (e) {} }, remember, thingName, get EV() { return EV; }, get BTK() { return BTK; }, get BT() { return BT; }, get SITE() { return SITE; }, get VAR() { return VAR; }, get BIO() { return BIO; }, get MIS() { return MIS; }, get TB() { return TB; }, tubeAt, get SIG() { return SIG; }, get TOW() { return TOW; }, get CAV() { return CAV; }, get VO() { return VO; }, get clouds() { return clouds; }, huntStart, get FK() { return FK; }, missionLine, rockfall, wakeTrap, halfW, terrain, get SEC() { return SEC; }, sdWreck, sealed, get FOUND() { return FOUND; }, get notes() { return notes; }, found, secStep, cast, los, PLACES, pads, get ptrs() { return ptrs; }, pauseBtn, pauseKeys, pause, resume, die, giveUp, GATHER, setLang, get LANG() { return LANG; }, langBtn, get ZN() { return ZN; }, erupting, seepMouth, OWNP, BREATH };
+window.__dive = { S, sub, cam, C, ping, sdThing, get CAVS() { return CAV; }, becho_dbg: () => becho, open, update, axis, fallback, get beasts() { return beasts; }, get pings() { return pings; }, get things() { return things; }, get giants() { return giants; }, get fauna() { return fauna; }, newFauna, stepFauna, rayPts, faunaPts, spook, ledge, floorAt, safeAt, get ids() { return ids; }, newGiant, spawnGhost, genThings, placeThing, KIND, take, drop, get SRCW() { return SRCW; }, nearC_dbg: () => nearC.map(c => c.kind + '@' + c.x.toFixed(1) + ',' + c.y.toFixed(1)).join(' '), get log() { return log; }, get B() { return B; }, finish, keys, reset, place, newBeast, ear, hist, earAdd, EARL, earName, get past() { return past; }, forget() { past = []; try { localStorage.removeItem('simhae-past'); } catch (e) {} }, remember, thingName, get EV() { return EV; }, get BTK() { return BTK; }, get BT() { return BT; }, get SITE() { return SITE; }, get VAR() { return VAR; }, get BIO() { return BIO; }, get MIS() { return MIS; }, get TB() { return TB; }, tubeAt, get SIG() { return SIG; }, get TOW() { return TOW; }, get CAV() { return CAV; }, get VO() { return VO; }, get clouds() { return clouds; }, huntStart, get FK() { return FK; }, missionLine, rockfall, wakeTrap, halfW, terrain, get SEC() { return SEC; }, sdWreck, sealed, get FOUND() { return FOUND; }, get notes() { return notes; }, found, secStep, cast, los, PLACES, pads, get ptrs() { return ptrs; }, pauseBtn, pauseKeys, pause, resume, die, giveUp, GATHER, setLang, get LANG() { return LANG; }, langBtn, get ZN() { return ZN; }, erupting, seepMouth, OWNP, BREATH, bang };
 window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
 }
 </script>
