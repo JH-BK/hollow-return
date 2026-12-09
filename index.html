@@ -2963,7 +2963,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b76';
+const BUILD = 'b77';
 // a newer page than this one is up: go to it, between dives only (a phone keeps the old page a while, and an open tab
 // keeps it for good). Asked at load, on coming back to the tab, and back at the title after a dive
 function freshen() {
@@ -3771,6 +3771,9 @@ function diag(dt) {
 /* ---------- sound ---------- */
 const sfx = (() => {
   let A = null, M, Mo, sealF, wet, drone, crack, white, brown, pad, padO = [], ambG, rumG, rumP, hisG, hisP, hyd, flowG, secG, secP;
+  // the cry when it sees the craft (spotRoar, spotWail), this much over the level it was matched at: a phone's speaker
+  // loses the low half of it, and it was below a ping there
+  const CRY = 3;
   const env = (node, t, a, peak, dec, out) => {
     const gn = A.createGain(); gn.gain.setValueAtTime(0.0001, t);
     gn.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t + a); gn.gain.exponentialRampToValueAtTime(0.0001, t + a + dec);
@@ -3792,7 +3795,11 @@ const sfx = (() => {
     },
     build() {
       Mo = A.createGain(); Mo.gain.value = 0.9;
-      const comp = A.createDynamicsCompressor(); Mo.connect(comp); comp.connect(A.destination);
+      // the compressor lets a loud onset through over full scale for a moment (and adds its own make-up gain); last, a
+      // soft ceiling: straight up to 0.8, then bent over to meet 1, so nothing clips hard
+      const comp = A.createDynamicsCompressor(), pre = A.createGain(), sat = A.createWaveShaper(), cv = new Float32Array(2049);
+      for (let i = 0; i < cv.length; i++) { const u = (i / 1024 - 1) * 2, a = Math.abs(u); cv[i] = Math.sign(u) * (a < 0.8 ? a : 0.8 + 0.2 * Math.tanh((a - 0.8) / 0.2)); }
+      pre.gain.value = 0.5; sat.curve = cv; sat.oversample = '2x'; Mo.connect(comp); comp.connect(pre); pre.connect(sat); sat.connect(A.destination);
       // everything from out there, and the water's own noise, goes through M: in the room under the floor it is shut
       // off, and the craft's own sounds (straight to Mo) are all there is, with no ring after them
       M = A.createGain(); sealF = filt('lowpass', 18000); M.connect(sealF); sealF.connect(Mo);
@@ -3987,7 +3994,7 @@ const sfx = (() => {
     // rough, breaking into lower periods now and then, darker and lower in a dip at 2.1 - 2.9 s, and a thin whine
     // about 760 Hz as it dies (see spot)
     spotRoar(d, p = 0) {
-      if (!A) return; const t = A.currentTime, v = Math.max(0.35, 1 - d / 40), out = this._out(p, 0.6, 0.35), stop = t + 4.6;
+      if (!A) return; const t = A.currentTime, v = Math.max(0.35, 1 - d / 40), out = this._out(p, 0.6, 0.35 * CRY), stop = t + 4.6;
       const pre = A.createGain(), hp = filt('highpass', 95, 0.7), lp = filt('lowpass', 1250, 0.8), lp2 = filt('lowpass', 2400, 0.7), lv = A.createGain(); lv.gain.value = 0.5 * v;
       pre.connect(hp); hp.connect(lp); lp.connect(lp2); lp2.connect(lv); lv.connect(out);
       const src1 = A.createGain();
@@ -4018,7 +4025,7 @@ const sfx = (() => {
     // the rest, seen and turning on the craft: a rough low hum about 390 Hz (noise-like), and out of it a nearly pure
     // wail about 800 Hz wavering unevenly from 0.55 s, carrying on faintly under the hum as it dies (see spot)
     spotWail(d, p = 0) {
-      if (!A) return; const t = A.currentTime, v = Math.max(0.35, 1 - d / 40), out = this._out(p, 0.8, 0.205), stop = t + 2.6;
+      if (!A) return; const t = A.currentTime, v = Math.max(0.35, 1 - d / 40), out = this._out(p, 0.8, 0.205 * CRY), stop = t + 2.6;
       const pre = A.createGain(), l1 = filt('lowpass', 1150, 0.8), l2 = filt('lowpass', 1300, 0.7), lv = A.createGain(); lv.gain.value = 0.6 * v;
       pre.connect(l1); l1.connect(l2); l2.connect(lv); lv.connect(out);
       // the hum: narrow noise at 395 Hz and at 200 Hz, and a faint rough voice at 98 Hz through 395
@@ -4044,7 +4051,7 @@ const sfx = (() => {
       this._shape(rg, t, [[0.05, -6], [0.5, -5], [0.7, 0], [1.3, -2], [1.8, -5], [2.1, -12], [2.3, -45]], [pre]); rm.start(t); rm.stop(stop);
     },
     // it has seen the craft and turns on it: the bigger kinds (BT.scale > 1: keen, guard) roar, the rest wail
-    spot(d, p = 0, big) { if (big) this.spotRoar(d, p); else this.spotWail(d, p); },
+    spot(d, p = 0, big) { if (A) this.cryT = A.currentTime; if (big) this.spotRoar(d, p); else this.spotWail(d, p); },
     // the glass goes out: a soft falling tone
     off() {
       if (!A) return; const t = A.currentTime, o = A.createOscillator();
@@ -4183,9 +4190,11 @@ const sfx = (() => {
       Mo.gain.cancelScheduledValues(t); Mo.gain.setTargetAtTime(on ? 0 : 0.9, t, on ? 0.004 : 0.05);
       if (on) { const o = A.createOscillator(), cg = A.createGain(); o.type = 'square'; o.frequency.value = 70; cg.gain.setValueAtTime(0.1, t); cg.gain.exponentialRampToValueAtTime(0.0001, t + 0.05); o.connect(cg); cg.connect(A.destination); o.start(t); o.stop(t + 0.06); }
     },
+    // the signal gone: a burst of hiss; softer while its cry still sounds (most often it has seen the craft a moment
+    // before it takes it, and the hiss would bury the cry)
     death() {
-      if (!A) return; const t = A.currentTime, s = src(white), hp = filt('highpass', 400);
-      s.connect(hp); env(hp, t, 0.01, 0.5, 1.6, [Mo]); s.start(t); s.stop(t + 1.8);
+      if (!A) return; const t = A.currentTime, s = src(white), hp = filt('highpass', 400), k = t - (this.cryT || -99) < 3 ? 0.2 : 1;
+      s.connect(hp); env(hp, t, 0.01, 0.5 * k, 1.6, [Mo]); s.start(t); s.stop(t + 1.8);
     },
     state() { return A ? A.state : 'off'; },
     hush(on) { if (A) { try { on ? A.suspend() : A.resume(); } catch (e) {} } },
@@ -4196,7 +4205,9 @@ const sfx = (() => {
       flowG.gain.setTargetAtTime(0.07 * (flow || 0), t, 0.4);
       ambG.gain.setTargetAtTime(0.14 + 0.07 * lis, t, 0.4);
       hyd.gain.setTargetAtTime(0.006 * lis, t, 0.3);
-      rumG.gain.setTargetAtTime(hum ? Math.min(1, hum.g) * 0.35 * (0.3 + 0.7 * lis) : 0, t, 0.25);
+      // while its cry sounds, its low rumble steps back (the two together would clip)
+      const cry = t - (this.cryT || -99) < 3.5 ? 0.3 : 1;
+      rumG.gain.setTargetAtTime(hum ? Math.min(1, hum.g) * 0.35 * (0.3 + 0.7 * lis) * cry : 0, t, cry < 1 ? 0.08 : 0.25);
       hisG.gain.setTargetAtTime(hum ? Math.min(0.4, hum.vg) * 0.06 * lis : 0, t, 0.3);
       if (hum && rumP) rumP.pan.setTargetAtTime(hum.p, t, 0.25);
       if (hum && hisP) hisP.pan.setTargetAtTime(hum.vp, t, 0.3);
