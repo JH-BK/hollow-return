@@ -273,6 +273,20 @@ function world(r) {
       else { const top = cy - b * Math.sqrt(Math.max(0, 1 - ((x - cx) / a) ** 2)), h = 20 + r() * 35, r0 = 5 + r() * 3; if (top > yA + 20 && far(x, top + h * 0.6, r0 + 10)) SPI.push({ x0: x, y0: top - 6, x1: x + (r() - 0.5) * 6, y1: top + h, r0, r1: 1 }); }
     }
   }
+  // a second way up from the cave: off the way down just over the cave, bowed well out to one side, and back into it a
+  // hundred metres up, thick rock between the two. What comes down the one may be gone round by the other (not in the
+  // abyss: its void is room enough). Out to the side the other ways leave more room, else either
+  if (SITE !== 'abyss') {
+    const yb = SRC_Y - 24, yt = SRC_Y - 100, xb = mainX(main, yb), xt = mainX(main, yt), s0 = rng(seed + 57)() < 0.5 ? -1 : 1;
+    let best = null, bc = -1e9;
+    for (const sd of [s0, -s0]) {
+      const P = [];
+      for (let i = 0; i <= 24; i++) { const t = i / 24, y = lerp(yt, yb, t); P.push([lerp(xt, xb, t) + sd * 40 * Math.sin(Math.PI * t), y, 4.3]); }
+      const c = Math.min(clearOf(P, 3, TB.filter(q => q.kind !== 'main')), 60);
+      if (c > bc) { bc = c; best = P; }
+    }
+    addTube(best, 'loop'); ROOTS.push(yt, yb);
+  }
   if (FK > 0) {   // what sings like the signal and is not: arms that end in caves, else pockets off to the side
     let want = FK - (CAV.length - 1);
     for (let k = 0; k < 80 && want > 0; k++) {
@@ -2948,7 +2962,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b57';
+const BUILD = 'b58';
 const report = m => { if (errBox.textContent) return; errBox.textContent = say('오류', 'error') + ' (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
