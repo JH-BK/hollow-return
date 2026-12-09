@@ -2754,8 +2754,8 @@ function ping(free) {
     if (inZone('echo', sub.y)) sfx.ret(md + 0.35, v * 0.7);
   }
 }
-// taken: one jolt, and the thing has the craft where it is, its jaws shut and its length round it, for DRAG s; then the
-// signal is gone
+// taken: one jolt, and the thing has the craft where it is, its jaws (feelers, plates) shut on it, for DRAG s; then
+// the signal is gone
 const DRAG = 0.6;
 function die(b) {
   S.stage = 'dead'; S.td = S.t; S.path.push([sub.x, sub.y]); noteSeen();
@@ -2763,21 +2763,16 @@ function die(b) {
   if (B) remember({ n: S.dive, y: B.y, k: 'b' });
   S.best = Math.max(S.best, S.maxD); S.bestC = Math.max(S.bestC || 0, ids);
   try { localStorage.setItem('simhae-best', String(Math.floor(S.best))); localStorage.setItem('simhae-best-c', String(S.bestC)); } catch (e) {}
-  const h = b ? b.seg[0] : null;
   S.drag = { cut: false };
-  // where it was last seen means nothing now: it is here. Its old returns go, and the front of it, touching the
-  // craft, comes back once, at once, the side toward the craft; that return is what is pulled away with the craft
+  // where it was last seen means nothing now: it is here. Its old returns go, and the whole of it comes back once, at
+  // once, as a ping finds it: the side toward the craft, the front end broad, the length behind a short arc, and all
+  // its parts (see parts), set as they are when it has hold
   becho = becho.filter(e => e.k !== 'b');
   if (b) b.seg.forEach((s, j) => {
-    if (j > 5) return;
-    const r = segR(j), a = Math.atan2(s.y - sub.y, s.x - sub.x), nq = j < 3 ? 2 : 0;
-    for (let q = -nq; q <= nq; q++) { const aa = a + Math.PI + q * 0.42; becho.push({ x: s.x + Math.cos(aa) * r, y: s.y + Math.sin(aa) * r, t: S.t, k: 'b', tk: true }); }
+    const r = segR(j), a = Math.atan2(s.y - sub.y, s.x - sub.x), nq = j < 3 ? 2 : 1, w = j < 3 ? 0.42 : 0.5;
+    for (let q = -nq; q <= nq; q++) { const aa = a + Math.PI + q * w; becho.push({ x: s.x + Math.cos(aa) * r, y: s.y + Math.sin(aa) * r, t: S.t, k: 'b', tk: true }); }
   });
-  if (b) { b.gw = 1; b.cw = 0; for (const [x, y] of parts(b)) if (Math.hypot(x - sub.x, y - sub.y) < 7) becho.push({ x, y, t: S.t, k: 'b', tk: true }); }
-  if (b) {   // and its length comes round the craft from the head on, more than a turn in 0.3 s, tightening
-    const a0 = Math.atan2(h.y - sub.y, h.x - sub.x), sd = Math.random() < 0.5 ? 1 : -1, R = 4.2 * Math.sqrt(BT.scale);
-    for (let i = 0; i <= 16; i++) { const f = i / 16, a = a0 + sd * f * 2.6 * Math.PI, r = R * (1 - 0.38 * f); becho.push({ x: sub.x + Math.cos(a) * r, y: sub.y + Math.sin(a) * r, t: S.t + f * 0.3, k: 'b', tk: true }); }
-  }
+  if (b) { b.gw = 1; b.cw = 0; for (const [x, y] of parts(b)) becho.push({ x, y, t: S.t, k: 'b', tk: true }); }
   S.shake = Math.max(S.shake, 7);
   sfx.seize(DRAG);
 }
@@ -2956,7 +2951,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b68';
+const BUILD = 'b69';
 const report = m => { if (errBox.textContent) return; errBox.textContent = say('오류', 'error') + ' (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
