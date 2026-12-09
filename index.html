@@ -2424,11 +2424,11 @@ function hear(x, y, rad, loud, soft, v, nojump) {
 // law 2's reach: how far off it knows the craft, by how fast the craft goes (C.senseMin held still, C.senseMax flat out)
 function senseR() { return C.senseMin + (C.senseMax - C.senseMin) * Math.min(1, Math.hypot(sub.vx, sub.vy) / C.vmax); }
 // b.why / b.wh: what last set it going, and what it was doing before it saw the craft (read by the test bot only)
-// it has seen the craft and turns on it: its cry (see sfx.spot), the glass shakes and stutters, and the whole length of
+// it has seen the craft and turns on it: its cry (see sfx.spot: the bigger kinds roar, the rest wail), the glass shakes and stutters, and the whole length of
 // it flickers up a few times as the near dots do (see the step); nothing more is told than that it has seen
 function spotted(b, d) {
   const h = b.seg[0];
-  sfx.spot(d, Math.max(-1, Math.min(1, (h.x - sub.x) / 20)));
+  sfx.spot(d, Math.max(-1, Math.min(1, (h.x - sub.x) / 20)), BT.scale > 1);
   S.shake = Math.max(S.shake, 6); S.glitch = Math.max(S.glitch || 0, 0.9);
   b.flT = S.t + 0.6; b.flN = 0;   // (its length flickers up, see the step)
   earAdd(h.x, h.y, 1.4, 60, 1, b);
@@ -2981,7 +2981,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b65';
+const BUILD = 'b66';
 const report = m => { if (errBox.textContent) return; errBox.textContent = say('오류', 'error') + ' (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -3955,39 +3955,105 @@ const sfx = (() => {
       env(lp, t, 0.5, 0.4 * v, 2.6, pn ? [pn] : [M, wet]);
       const s = src(brown, true), l2 = filt('lowpass', 150); s.connect(l2); env(l2, t, 0.25, 0.6 * v, 1.5, [M]); s.start(t); s.stop(t + 2);
     },
-    // it has seen the craft and turns on it: a deep rough bark, and over it a cry that cracks up high and sags,
-    // shaking; close, and wet with the water round it
-    spot(d, p = 0) {
-      if (!A) return; const t = A.currentTime, v = Math.max(0.35, 1 - d / 40), pn = A.createStereoPanner ? A.createStereoPanner() : null;
-      const out = pn ? [pn] : [M, wet];
-      if (pn) { pn.pan.value = p; pn.connect(M); pn.connect(wet); }
-      // the body: two saws low down, shaped hard, fluttering, muffled
-      const ws = A.createWaveShaper(), cv = new Float32Array(256);
-      for (let i = 0; i < 256; i++) { const x = i / 128 - 1; cv[i] = Math.tanh(x * 3); }
-      ws.curve = cv;
-      const lp = filt('lowpass', 520), am = A.createGain(), fl = A.createOscillator(), fg = A.createGain();
-      fl.frequency.value = 27; fg.gain.value = 0.45; am.gain.value = 0.55; fl.connect(fg); fg.connect(am.gain);
-      for (const [f0, f1, gv] of [[74, 46, 0.5], [111, 66, 0.3]]) {
-        const o = A.createOscillator(), og = A.createGain(); o.type = 'sawtooth'; og.gain.value = gv;
-        o.frequency.setValueAtTime(f0 * 0.85, t); o.frequency.linearRampToValueAtTime(f0, t + 0.12); o.frequency.exponentialRampToValueAtTime(f1, t + 1.5);
-        o.connect(og); og.connect(ws); o.start(t); o.stop(t + 1.7);
-      }
-      ws.connect(am); am.connect(lp); env(lp, t, 0.06, 0.6 * v, 1.45, out); fl.start(t); fl.stop(t + 1.7);
-      // the cry: two rough voices a hair apart, up fast and down long, shaking, and breath through it at its pitch
-      const t1 = t + 0.05, bp = filt('bandpass', 700, 1.6), vib = A.createOscillator(), vg = A.createGain();
-      vib.frequency.value = 8.5; vg.gain.value = 35; vib.connect(vg);
-      for (const [k, gv] of [[1, 0.5], [1.013, 0.4]]) {
-        const o = A.createOscillator(), og = A.createGain(); o.type = 'sawtooth'; og.gain.value = gv;
-        o.frequency.setValueAtTime(620 * k, t1); o.frequency.exponentialRampToValueAtTime(1500 * k, t1 + 0.25); o.frequency.exponentialRampToValueAtTime(720 * k, t1 + 1.35);
-        vg.connect(o.frequency); o.connect(og); og.connect(bp); o.start(t1); o.stop(t1 + 1.55);
-      }
-      bp.frequency.setValueAtTime(700, t1); bp.frequency.exponentialRampToValueAtTime(1600, t1 + 0.25); bp.frequency.exponentialRampToValueAtTime(800, t1 + 1.35);
-      const ns = src(white), nb = filt('bandpass', 700, 4), ng = A.createGain(); ng.gain.value = 0.6;
-      nb.frequency.setValueAtTime(700, t1); nb.frequency.exponentialRampToValueAtTime(1600, t1 + 0.25); nb.frequency.exponentialRampToValueAtTime(800, t1 + 1.35);
-      ns.connect(nb); nb.connect(ng); ng.connect(bp);
-      const lp2 = filt('lowpass', 1600 + 1400 * v); bp.connect(lp2); env(lp2, t1, 0.1, 0.42 * v, 1.3, out);
-      vib.start(t1); vib.stop(t1 + 1.6); ns.start(t1); ns.stop(t1 + 1.6);
+    // loudness over time: [s, dB] points, joined straight in amplitude
+    // loudness over time: [s, dB] points, joined straight in amplitude
+    _shape(node, t, pts, out) {
+      const g = A.createGain(); g.gain.setValueAtTime(0, t);
+      for (const [s, db] of pts) g.gain.linearRampToValueAtTime(Math.pow(10, db / 20), t + s);
+      node.connect(g); for (const o of out) g.connect(o); return g;
     },
+    // a noise that wanders: white through a lowpass at hz, scaled to amt; added onto a param
+    _wander(t, stop, hz, amt, outs, q) { const n = src(white, true), lp = filt('lowpass', hz, q || 0.7), g = A.createGain(); g.gain.value = amt / (0.577 * Math.sqrt(2 * hz / A.sampleRate)); n.connect(lp); lp.connect(g); for (const o of outs) g.connect(o); n.start(t); n.stop(stop); return g; },
+    // a voice at pitch track f (points [s, Hz]) with its octave-down and third-down undertones (an animal's throat breaking
+    // into lower periods now and then), all shaken together by one jitter (frac of the pitch), out to `to`
+    _voice(t, stop, track, jit, under, to, type) {
+      const outs = [];
+      for (const [k, g] of [[1, 1], [0.5, under], [1 / 3, under * 0.6]]) {
+        if (!g) continue;
+        const o = A.createOscillator(), og = A.createGain(); o.type = type || 'sawtooth'; o.frequency.setValueAtTime(track[0][1] * k, t);
+        for (const [s, f] of track) o.frequency.linearRampToValueAtTime(f * k, t + s);
+        og.gain.value = g; o.connect(og); og.connect(to); o.start(t); o.stop(stop); outs.push([o, og, k]);
+      }
+      // one shared jitter, scaled for each by its ratio (so the undertones stay locked to the voice)
+      const n = src(white, true), lp = filt('lowpass', 70, 0.7); n.connect(lp); n.start(t); n.stop(stop);
+      for (const [o, , k] of outs) { const g = A.createGain(); g.gain.value = jit * track[1][1] * k / (0.577 * Math.sqrt(140 / A.sampleRate)); lp.connect(g); g.connect(o.frequency); }
+      // the undertones come and go: their gain wanders (0..2x) at a few Hz
+      for (const [, og, k] of outs) if (k < 1) this._wander(t, stop, 5, og.gain.value * 0.8, [og.gain]);
+      return outs;
+    },
+    // roughness: the sound's loudness shaken by noise in 25..140 Hz (not one steady rate), depth m
+    _rough(t, stop, m, node) {
+      const g = A.createGain(); g.gain.value = 1; const n = src(white, true), b = filt('bandpass', 60, 0.5), d = A.createGain(); d.gain.value = m / (0.577 * Math.sqrt(240 / A.sampleRate));
+      n.connect(b); b.connect(d); d.connect(g.gain); n.start(t); n.stop(stop); node.connect(g); return g;
+    },
+    // out to the water at pan p, sent to the echo by `send`, at level lvl; gives the node to feed
+    _out(p, send, lvl = 1) {
+      const g = A.createGain(), pn = A.createStereoPanner ? A.createStereoPanner() : null, s = A.createGain(); g.gain.value = lvl; s.gain.value = send;
+      if (pn) { pn.pan.value = p; g.connect(pn); pn.connect(M); pn.connect(s); } else { g.connect(M); g.connect(s); }
+      s.connect(wet); return g;
+    },
+    // the bigger kinds, seen and turning on the craft: a roar about 350 Hz, a clean shriek for its first 0.3 s, then
+    // rough, breaking into lower periods now and then, darker and lower in a dip at 2.1 - 2.9 s, and a thin whine
+    // about 760 Hz as it dies (see spot)
+    spotRoar(d, p = 0) {
+      if (!A) return; const t = A.currentTime, v = Math.max(0.35, 1 - d / 40), out = this._out(p, 0.6, 0.35), stop = t + 4.6;
+      const pre = A.createGain(), hp = filt('highpass', 95, 0.7), lp = filt('lowpass', 1250, 0.8), lp2 = filt('lowpass', 2400, 0.7), lv = A.createGain(); lv.gain.value = 0.5 * v;
+      pre.connect(hp); hp.connect(lp); lp.connect(lp2); lp2.connect(lv); lv.connect(out);
+      const src1 = A.createGain();
+      const track = [[0, 295], [0.1, 310], [0.2, 322], [0.3, 340], [0.6, 368], [1.1, 350], [1.6, 345], [2.0, 350], [2.2, 280], [2.6, 262], [2.9, 300], [3.1, 335], [3.6, 325]];
+      this._voice(t, stop, track, 0.047, 0.0, src1);
+      // the undertones only from 0.35 s on (clean at first), through their own gain
+      const und = A.createGain(); und.gain.setValueAtTime(0, t); und.gain.linearRampToValueAtTime(0, t + 0.3); und.gain.linearRampToValueAtTime(1, t + 0.45);
+      und.gain.linearRampToValueAtTime(1, t + 2.05); und.gain.linearRampToValueAtTime(1.6, t + 2.3); und.gain.linearRampToValueAtTime(1.6, t + 2.9); und.gain.linearRampToValueAtTime(0.3, t + 3.2);
+      this._voice(t, stop, track.map(([s, f]) => [s, f * 0.5]), 0.035, 0.0, und, 'sawtooth'); const ug = A.createGain(); ug.gain.value = 0.35; und.connect(ug); ug.connect(src1);
+      const u3 = A.createGain(); this._voice(t, stop, track.map(([s, f]) => [s, f / 3]), 0.035, 0.0, u3, 'sawtooth'); const u3g = A.createGain(); u3g.gain.value = 0.35; u3.connect(u3g); u3g.connect(und);
+      this._wander(t, stop, 6, 0.18, [ug.gain]);
+      // the throat: the second harmonic region pushed up (700 - 850 Hz), the voice itself kept
+      const rough = this._rough(t, stop, 0.36, src1), body = A.createGain();
+      for (const [f, q, g] of [[345, 3, 0.55], [740, 3, 2.4], [1050, 4, 0.8]]) { const b = filt('bandpass', f, q), bg = A.createGain(); bg.gain.value = g; rough.connect(b); b.connect(bg); bg.connect(body); }
+      this._shape(body, t, [[0.05, -12], [0.2, 0], [0.3, -3], [1.0, -4], [1.2, -3], [1.9, -3], [2.05, -5], [2.3, -8], [2.6, -7], [2.8, -5], [3.0, -6], [3.2, -12], [3.4, -22], [3.6, -45]], [pre]);
+      // the whine as it dies, about 760 Hz, nearly pure
+      const wh = A.createOscillator(), wg = A.createGain(); wh.type = 'triangle'; wh.frequency.setValueAtTime(740, t + 2.9); wh.frequency.linearRampToValueAtTime(785, t + 3.3); wh.frequency.linearRampToValueAtTime(700, t + 4.3);
+      this._wander(t, stop, 8, 12, [wh.frequency]); wh.connect(wg); this._shape(wg, t, [[2.9, -60], [3.15, -14], [3.3, -12], [3.5, -19], [3.8, -23], [4.1, -28], [4.4, -45]], [pre]); wh.start(t); wh.stop(stop);
+      // breath over 400 Hz - 2 kHz, shaken the same rough way, and a thin air up high
+      const n = src(white, true), nb = filt('bandpass', 900, 0.8), nr = this._rough(t, stop, 0.36, nb), na = A.createGain(); n.connect(nb);
+      nr.connect(na); this._shape(na, t, [[0.05, -13.5], [0.2, -2.5], [0.4, 0.5], [1.9, -0.5], [2.3, -3.5], [2.8, -1.5], [3.1, -4.5], [3.3, -25.5], [3.5, -60]], [pre]);
+      const lo = src(brown, true), lb = filt('bandpass', 110, 0.8), lg = A.createGain(); lg.gain.value = 0.85; lo.connect(lb); lb.connect(lg);
+      this._shape(lg, t, [[0.08, -10], [0.25, 0], [1.9, -2], [2.3, -4], [2.8, -3], [3.2, -8], [3.6, -24], [3.8, -60]], [pre]); lo.start(t); lo.stop(stop);
+      const ai = src(white, true), ah = filt('highpass', 2400, 0.7), ag = A.createGain(); ag.gain.value = 0.12 * v; ai.connect(ah); ah.connect(ag);
+      this._shape(ag, t, [[0.05, -14], [0.2, 0], [1.9, -2], [2.3, -5], [2.8, -2], [3.2, -8], [3.35, -26], [3.5, -60]], [out]);
+      n.start(t); n.stop(stop); ai.start(t); ai.stop(stop);
+    },
+    // the rest, seen and turning on the craft: a rough low hum about 390 Hz (noise-like), and out of it a nearly pure
+    // wail about 800 Hz wavering unevenly from 0.55 s, carrying on faintly under the hum as it dies (see spot)
+    spotWail(d, p = 0) {
+      if (!A) return; const t = A.currentTime, v = Math.max(0.35, 1 - d / 40), out = this._out(p, 0.8, 0.205), stop = t + 2.6;
+      const pre = A.createGain(), l1 = filt('lowpass', 1150, 0.8), l2 = filt('lowpass', 1300, 0.7), lv = A.createGain(); lv.gain.value = 0.6 * v;
+      pre.connect(l1); l1.connect(l2); l2.connect(lv); lv.connect(out);
+      // the hum: narrow noise at 395 Hz and at 200 Hz, and a faint rough voice at 98 Hz through 395
+      const h = src(white, true), hb = filt('bandpass', 395, 7), hb2 = filt('bandpass', 198, 6), hg2 = A.createGain(); hg2.gain.value = 0.5; h.connect(hb); h.connect(hb2); hb2.connect(hg2);
+      const hum = A.createGain(); hb.connect(hum); hg2.connect(hum); h.start(t); h.stop(stop);
+      const hv = A.createGain(); this._voice(t, stop, [[0, 98], [2.1, 96]], 0.05, 0, hv); const hvb = filt('bandpass', 395, 5), hvg = A.createGain(); hvg.gain.value = 0.25; hv.connect(hvb); hvb.connect(hvg); hvg.connect(hum);
+      const hr = this._rough(t, stop, 0.6, hum);
+      this._shape(hr, t, [[0.05, 17], [0.2, 18], [0.3, 17], [0.45, 18], [0.55, 17], [0.7, 8], [1.2, 8], [1.3, 18], [1.45, 19], [1.6, 18], [1.8, 17], [1.95, 14], [2.1, 9], [2.3, -25]], [pre]);
+      // the wail: nearly pure, about 800 Hz, wavering unevenly (+-50 Hz at a few Hz, +-10 Hz fast), a little second harmonic
+      const w = A.createOscillator(), w2 = A.createOscillator(), wg = A.createGain(), w2g = A.createGain(); w.type = 'triangle'; w2.type = 'sine';
+      const wt = [[0.5, 720], [0.62, 760], [0.75, 800], [0.9, 830], [1.05, 815], [1.2, 800], [1.35, 790], [2.1, 770]];
+      w.frequency.setValueAtTime(wt[0][1], t); w2.frequency.setValueAtTime(wt[0][1] * 2, t); for (const [s, f] of wt) { w.frequency.linearRampToValueAtTime(f, t + s); w2.frequency.linearRampToValueAtTime(f * 2, t + s); }
+      const wa = this._wander(t, stop, 5, 25, [w.frequency]); const wa2 = A.createGain(); wa2.gain.value = 2; wa.connect(wa2); wa2.connect(w2.frequency);
+      const wf = this._wander(t, stop, 45, 18, [w.frequency]); const wf2 = A.createGain(); wf2.gain.value = 2; wf.connect(wf2); wf2.connect(w2.frequency);
+      w2g.gain.value = 0.2; w.connect(wg); w2.connect(w2g); w2g.connect(wg);
+      const wr = this._rough(t, stop, 0.45, wg);
+      this._shape(wr, t, [[0.5, -40], [0.6, -4], [0.7, 0], [0.9, -1], [1.0, -2], [1.15, -4], [1.25, -6], [1.4, -9], [1.6, -10], [1.8, -11], [1.95, -14], [2.1, -25], [2.25, -50]], [pre]);
+      w.start(t); w2.start(t); w.stop(stop); w2.stop(stop);
+      // an airy hiss 1.5 - 2.5 kHz, outside the dark lowpass
+      const ai = src(white, true), ab = filt('bandpass', 1900, 0.9), al = filt('lowpass', 2800, 0.7), ag = A.createGain(); ag.gain.value = 0.1 * v;
+      ai.connect(ab); ab.connect(al); al.connect(ag); this._shape(ag, t, [[0.05, 2], [0.5, 3], [0.7, 10], [1.2, 7], [1.6, 4], [2.05, -4], [2.25, -35]], [out]); ai.start(t); ai.stop(stop);
+      const rm = src(brown, true), rb = filt('lowpass', 150, 0.7), rg = A.createGain(); rg.gain.value = 1.2; rm.connect(rb); rb.connect(rg);
+      this._shape(rg, t, [[0.05, -6], [0.5, -5], [0.7, 0], [1.3, -2], [1.8, -5], [2.1, -12], [2.3, -45]], [pre]); rm.start(t); rm.stop(stop);
+    },
+    // it has seen the craft and turns on it: the bigger kinds (BT.scale > 1: fast, keen, guard) roar, the rest wail
+    spot(d, p = 0, big) { if (big) this.spotRoar(d, p); else this.spotWail(d, p); },
     // the glass goes out: a soft falling tone
     off() {
       if (!A) return; const t = A.currentTime, o = A.createOscillator();
