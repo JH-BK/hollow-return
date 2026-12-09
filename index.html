@@ -872,10 +872,6 @@ function looseStep() {
         c.vy = Math.min(LOOSE.vmax, (c.vy || 0) + LOOSE.g * dt); c.y += c.vy * dt;
         if (terrain(c.x, c.y + hb) < 0) { for (let k = 0; k < 40 && terrain(c.x, c.y + hb) < 0; k++) c.y -= 0.1; rest = [c.x, c.y + hb]; }
       }
-      if (dd < 45 && S.t >= (c.trT || 0)) {   // what it stirs up as it goes, seen without a ping
-        c.trT = S.t + 0.1;
-        for (let k = 0; k < 2; k++) becho.push({ x: c.x + (Math.random() - 0.5) * 2 * c.r, y: c.y + (Math.random() - 0.5) * 2 * c.r, t: S.t, k: 'u', vx: -(c.vx || 0) * 0.1, vy: -(c.vy || 0) * 0.1 });
-      }
       if (rest) land(c, rest[0], rest[1]);
     }
   }
@@ -944,11 +940,10 @@ function cableLit(d, n, rr, q) {
   }
   return out;
 }
-// a loose one, lit: its returns come back trembling a little, the way a stalk's do, and it creaks
+// a loose one, lit: its returns come back trembling a little, the way a stalk's do
 function creakLoose(c, pts, dm) {
   const t0 = S.t + dm / C.ps;
   for (let i = 0; i < pts.length; i += 3) { const w = S.t * 2.2 + c.ph + i; becho.push({ x: pts[i] + Math.sin(w) * 0.35, y: pts[i + 1], t: t0, k: 's', vx: Math.cos(w) * 0.25 }); }
-  if (S.t > (S.crkT || 0)) { S.crkT = S.t + 0.4; sfx.creak(dm, Math.max(-1, Math.min(1, (c.x - sub.x) / 30)), dm / C.ps); }
 }
 // the stalks sway: their returns come back trembling, and never quite where the rock-still ones are; the higher up the
 // stalk, the farther off. Like the thing's
@@ -1684,18 +1679,13 @@ function otherStep() {
     if (terrain(E.c.x, E.c.y + 1.4) < 0) E.c.vy = 0;
   }
 }
-// the silt fall: while the craft is in it a ping reaches FALLK of its usual way, and the grains go by on the glass
+// the silt fall: while the craft is in it a ping reaches FALLK of its usual way; the grains are seen only as a ping finds them
 const FALLK = 0.45;
 function fallStep(dt) {
   const E = EV.fall;
   S.inFall = !!(E && sub.y > E.y0 && sub.y < E.y1);
   if (!E || Math.abs(sub.y - (E.y0 + E.y1) / 2) > (E.y1 - E.y0) / 2 + 30) return;
   if (S.inFall) S.met.add('fall');
-  for (let q = 0; q < 40 * dt; q++) {   // in the stretch and a little round it
-    const x = sub.x + (Math.random() - 0.5) * 50, y = sub.y + (Math.random() - 0.5) * 40;
-    if (y < E.y0 - 4 || y > E.y1 + 4 || open(x, y) < 0.5) continue;
-    becho.push({ x, y, t: S.t, vx: (Math.random() - 0.5) * 0.3, vy: 1.6 + Math.random(), k: 'u' });
-  }
 }
 function wakeTrap(b) {
   if (!b.dorm) return;
@@ -2420,13 +2410,12 @@ function hear(x, y, rad, loud, soft, v, nojump) {
 // law 2's reach: how far off it knows the craft, by how fast the craft goes (C.senseMin held still, C.senseMax flat out)
 function senseR() { return C.senseMin + (C.senseMax - C.senseMin) * Math.min(1, Math.hypot(sub.vx, sub.vy) / C.vmax); }
 // b.why / b.wh: what last set it going, and what it was doing before it saw the craft (read by the test bot only)
-// it has seen the craft and turns on it: its cry (see sfx.spot: the bigger kinds roar, the rest wail), the glass shakes and stutters, and the whole length of
-// it flickers up a few times as the near dots do (see the step); nothing more is told than that it has seen
+// it has seen the craft and turns on it: its cry (see sfx.spot: the bigger kinds roar, the rest wail), the glass shakes and stutters;
+// nothing more is told than that it has seen (and nothing of it is shown: only a ping shows it)
 function spotted(b, d) {
   const h = b.seg[0];
   sfx.spot(d, Math.max(-1, Math.min(1, (h.x - sub.x) / 20)), BT.scale > 1);
   S.shake = Math.max(S.shake, 6); S.glitch = Math.max(S.glitch || 0, 0.9);
-  b.flT = S.t + 0.6; b.flN = 0;   // (its length flickers up, see the step)
   earAdd(h.x, h.y, 1.4, 60, 1, b);
 }
 function stepBeast(b, dt) {
@@ -2677,6 +2666,14 @@ function ping(free) {
       if (Math.random() < 0.25 && te < C.range) { const rr = te + Math.random() * 1.5; becho.push({ x: sub.x + Math.cos(a) * rr, y: sub.y + Math.sin(a) * rr, t: S.t + rr / C.ps, k: 'u' }); }
     }
   }
+  const FE = EV.fall;
+  if (FE) for (let i = 0; i < n; i++) {   // the silt fall's grains, along each ray as far as it went: lit as the ping goes by, and no other time
+    const a = i / n * TAU, L = d[i] >= 0 ? d[i] : rr;
+    if (Math.random() > 0.35) continue;
+    const r = Math.random() * L, x = sub.x + Math.cos(a) * r, y = sub.y + Math.sin(a) * r;
+    if (y < FE.y0 - 4 || y > FE.y1 + 4) continue;
+    becho.push({ x, y, t: S.t + r / C.ps, vx: (Math.random() - 0.5) * 0.3, vy: 1.6 + Math.random(), k: 'u' });
+  }
   for (const c of nearC) if (erupting(c)) {   // a column of bubbles: the same, all the way up
     const [mx, my] = seepMouth(c);
     for (let j = 0; j < 9; j++) blockRound(d, n, mx + Math.sin(j * 0.7 + c.ph) * 0.4, my - j * SEEP.col / 9, 1.5, 0.12);
@@ -2838,19 +2835,6 @@ function update(dt) {
     for (const c of fauna) stepFauna(c, dt);
     fauna = fauna.filter(c => { const d = Math.hypot(c.x - sub.x, c.y - sub.y); return d < 150 && c.y > sub.y - 140 && !(c.leave && (d > C.range + 12 || d > 25 && S.t - c.seen > 8)); });
     for (const b of beasts) stepBeast(b, dt);
-    // near (C.nearR m) the thing gives itself away without a ping: a few faint dots where it is, now and then, more and
-    // brighter and oftener the nearer; drawn up, something of its shape as well. Through rock too: it is felt, not seen
-    for (const b of beasts) {
-      if (b.dorm || S.stage !== 'play') continue;
-      const h = b.seg[0], d = Math.hypot(h.x - sub.x, h.y - sub.y);
-      if (S.t < (b.flT || 0) && S.t >= (b.flN || 0)) { b.flN = S.t + 0.12; for (const q of b.seg) becho.push({ x: q.x, y: q.y, t: S.t, k: 'n', lv: 1 }); }   // seen and turning on the craft (see spotted)
-      if (d > C.nearR || S.t < (b.nT || 0)) continue;
-      const f = 1 - d / C.nearR, lv = 0.6 + 0.4 * f;   // over the noise, which is loud by then
-      b.nT = S.t + (BT.still && Math.hypot(b.vx, b.vy) < 0.3 ? 1.5 : 1.0 - 0.55 * f);   // the still one, waiting: with its slow heart
-      becho.push({ x: h.x, y: h.y, t: S.t, k: 'n', lv });
-      for (let i = Math.round(1 + 3 * f); i > 0; i--) { const q = b.seg[1 + Math.floor(Math.random() * (b.seg.length - 1))]; becho.push({ x: q.x, y: q.y, t: S.t, k: 'n', lv: lv * 0.7 }); }
-      if ((b.cw || 0) > 0.3) for (const [x, y] of parts(b)) if (Math.random() < 0.3) becho.push({ x, y, t: S.t, k: 'n', lv: lv * 0.8 });
-    }
     stepGhosts(dt);
     clouds = clouds.filter(c => S.t - c.t < 10);
     S.maxD = Math.max(S.maxD, sub.y);
@@ -2933,7 +2917,7 @@ function update(dt) {
     }
   }
   const lead = Math.min(SW, SH) / S.ppm * 0.1;
-  const kc = S.stage === 'dead' ? 0 : 1 - Math.exp(-3 * dt);   // taken, the view stays put and the craft is pulled away across it
+  const kc = S.stage === 'dead' ? 0 : 1 - Math.exp(-3 * dt);   // taken, the view stays put (the craft is held where it is)
   cam.x += (sub.x - cam.x) * kc; cam.y += (sub.y + (S.stage === 'title' ? camTitle() : lead) - cam.y) * kc;
   S.shake *= Math.exp(-8 * dt);
   // the steady noise is distance and nothing else: it starts 45 m off and is full at 6 m
@@ -2960,7 +2944,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b72';
+const BUILD = 'b73';
 const report = m => { if (errBox.textContent) return; errBox.textContent = say('오류', 'error') + ' (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
 addEventListener('error', e => report(e.message));
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
@@ -4134,14 +4118,6 @@ const sfx = (() => {
       else if (v === 'cable') { this.clang(6, 0, 0.25); const o = A.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(190, t); o.frequency.exponentialRampToValueAtTime(70, t + 0.3); const lp = filt('lowpass', 900); o.connect(lp); env(lp, t, 0.005, 0.06, 0.3, [Mo]); o.start(t); o.stop(t + 0.4); }
       else { const s = src(brown), lp = filt('lowpass', 300); s.connect(lp); env(lp, t, 0.08, 0.5, 0.5, [Mo]); s.start(t); s.stop(t + 0.7); }
     },
-    // a loose one, lit by a ping: a short low creak, as of something that has not quite settled
-    creak(d, p = 0, delay = 0) {
-      if (!A) return; const t = A.currentTime + delay, v = Math.max(0.15, 1 - d / 60), o = A.createOscillator(), bp = filt('bandpass', 420, 3), pn = A.createStereoPanner ? A.createStereoPanner() : null, out = pn ? [pn, wet] : [M, wet];
-      if (pn) { pn.pan.value = p; pn.connect(M); }
-      o.type = 'sawtooth'; o.frequency.setValueAtTime(150, t); o.frequency.linearRampToValueAtTime(118, t + 0.45);
-      const am = A.createOscillator(), ag = A.createGain(); am.frequency.value = 23; ag.gain.value = 0.5; am.connect(ag);
-      o.connect(bp); const g = env(bp, t, 0.06, 0.05 * v, 0.4, out); ag.connect(g.gain); o.start(t); o.stop(t + 0.55); am.start(t); am.stop(t + 0.55);
-    },
     // one come to rest: as loud as a ping, a crash of rock on rock and the long rumble after it; duller the farther
     crash(d, p = 0) {
       if (!A) return; const t = A.currentTime, v = Math.max(0.12, 1 - d / 220), pn = A.createStereoPanner ? A.createStereoPanner() : null, out = pn ? [pn, wet] : [M, wet];
@@ -4157,14 +4133,10 @@ const sfx = (() => {
       s.connect(lp); env(lp, t, 0.003, 0.5 * v, 0.18, [M, wet]); s.start(t); s.stop(t + 0.3);
       o.frequency.value = 96; env(o, t, 0.003, 0.2 * v, 0.25, [M, wet]); o.start(t); o.stop(t + 0.35);
     },
-    // taken: a blow to the hull, and the water rushing past for d s
+    // taken: a blow to the hull, and nothing after it
     seize(d) {
       if (!A) return; const t = A.currentTime;
       this.thud(1);
-      const s = src(white, true), wb = filt('bandpass', 300, 0.7), wg = A.createGain();
-      wb.frequency.setValueAtTime(300, t); wb.frequency.exponentialRampToValueAtTime(1600, t + d);
-      wg.gain.setValueAtTime(0.0001, t); wg.gain.exponentialRampToValueAtTime(0.2, t + d); wg.gain.linearRampToValueAtTime(0, t + d + 0.03);
-      s.connect(wb); wb.connect(wg); wg.connect(Mo); s.start(t); s.stop(t + d + 0.1);
     },
     // given up: static, louder and thicker for d s, and cut off dead
     static(d) {
