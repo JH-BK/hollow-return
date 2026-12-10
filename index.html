@@ -76,7 +76,7 @@ let N = mkNoise(1), seed = 1;
 let SITE = 'shaft', VAR = 'plain', BIO = 'rock', MIS = 'get', FK = 0, EV = { cur: null, rock: null, sos: null };
 // this dive's secrets (see the secrets section): what each one cuts out of the rock is opened here, inside its box
 // (skipSec: the one left out, to see what the rock would be without it; see secSurf)
-let SEC = [], skipSec = null;
+let SEC = [], skipSec = null, BRN = null;   // (BRN: this dive's brine, if it has one: see sea)
 // ZN, a stretch of the way whose walls are unlike the rest, any place, now and then: hush (they swallow a ping: only
 // what is right beside the craft comes back) or echo (a ping comes back twice, the second time turned, from where
 // there is nothing: walls where there are none, never twice in the same place)
@@ -427,7 +427,15 @@ function grad(x, y) { const h = 0.15; return [(open(x + h, y) - open(x - h, y)) 
 // the sea surface as a ping sees it: a slow swell, never quite the same twice. Only the picture: the craft and
 // everything else still meet the level water line
 const swell = x => 0.5 * Math.sin(x * 0.4 - S.t * 0.5) + 0.25 * Math.sin(x * 0.85 + S.t * 0.65 + 1.3) + 0.12 * Math.sin(x * 1.8 - S.t * 1.1 + 0.4);
-const sea = (x, y) => y < 2 ? Math.min(y - swell(x), y < 0 ? 9 : open(x, y)) : open(x, y);
+// The top of the brine (see brineAt) is another such line: rock to a ping, from whichever side the ray sets out
+// (seaUp, set by cast), and nothing to the craft or to anything else
+let seaUp = true;
+const sea = (x, y) => {
+  let o = y < 2 ? Math.min(y - swell(x), y < 0 ? 9 : open(x, y)) : open(x, y);
+  const W = BRN;
+  if (W && x > W.bx0 && x < W.bx1 && y > W.yb - 1.5 && y < W.yz) { const h = W.lv(x) - y; o = Math.min(o, seaUp ? h : -h); }
+  return o;
+};
 // a ray: in steps, by how far the rock is (a quarter of it, up to 1.2 m); then the edge, halving. For a ping, out
 // of every thing's box (castNear: each as open() has it, where the thing begins to count), the steps are longer
 // (FARSTEP: the rock no nearer than the field says, there, as near as a ping can tell), but never more than 2 m into
@@ -436,6 +444,7 @@ const FARSTEP = { f: 0.45, max: 4 };
 let castNear = null;
 function cast(px, py, a, maxR) {
   const dx = Math.cos(a), dy = Math.sin(a), open = sea, B = castNear, iv = [];
+  seaUp = !BRN || py < BRN.lv(px);
   if (B) for (let i = 0; i < B.length; i += 4) {   // where along the ray it is in each box: [in, out]
     let t0 = -1e9, t1 = 1e9;
     if (Math.abs(dx) < 1e-9) { if (px < B[i] || px > B[i + 2]) continue; } else { const u = (B[i] - px) / dx, w = (B[i + 2] - px) / dx; t0 = Math.max(t0, Math.min(u, w)); t1 = Math.min(t1, Math.max(u, w)); }
@@ -1910,13 +1919,16 @@ function callAt(x, y, delay) {
 //           is found, and a moment later it is shut: a seam in the rock is all that is left
 //   breath: a tunnel mouth in the wall. Held still near it for BREATH.wait s, the water starts to go in and out of it,
 //           drawing the craft in and pushing it off; pinged while it breathes, it is found
+// and two more off it:
+//   brine:  a hall off the trench, its lower part brine: a ping takes its level top for a floor. Found by going under
+//   shell:  a spiral shell the size of a hall in the wall, the trench cut through it. Found as the ribs are
 // Held still within 70 m of a hidden one (the slit, the crack, the room), the listening ring shows a faint something
-// from there, and a thin whistle comes from that side. The ribs, the wall and the eye are found as a thing is known:
+// from there, and a thin whistle comes from that side. The ribs, the wall, the eye and the spiral are found as a thing is known:
 // once pings have lit IDK of their face (see secSurf). Found, a secret that has a place shows it there: its corners
 // and 'found · its name', as a thing's are shown (see marks); one that has none says so over the craft
 const SK = tr({ ribs: ['갈비뼈', 'ribs'], wall: ['곧은 벽', 'straight wall'], hollow: ['빈 공동', 'hollow'], under: ['바닥 밑', 'beneath the floor'], ear: ['대답', 'an answer'], pass: ['지나가는 것', 'something passing'], self: ['겹친 나', 'my double'],
-  eye: ['눈', 'the eye'], breath: ['숨', 'the breath'] });
-const PLACES = ['ribs', 'wall', 'hollow', 'under', 'eye', 'breath'];
+  eye: ['눈', 'the eye'], breath: ['숨', 'the breath'], brine: ['짠물 웅덩이', 'brine pool'], shell: ['나선 화석', 'spiral fossil'] });
+const PLACES = ['ribs', 'wall', 'hollow', 'under', 'eye', 'breath', 'brine', 'shell'];
 const BREATH = { R: 16, wait: 6, per: 8, push: 2.4, reach: 16 };
 const NSEC = Object.keys(SK).length;
 let FOUND = new Set(), notes = [];
@@ -2108,6 +2120,62 @@ function eyeAt(y, sd, r) {
   s.near = (x, yy) => Math.hypot(x - mx, yy - y) < 24;
   return s;
 }
+// the brine: off the trench, through a wide way in, a hall whose lower part holds water heavier than the sea's, that
+// does not mix with it. Its top lies level, rippling slowly, and a ping takes it for rock (see sea): from above, a
+// floor flatter than anything down here; from under it, a roof. The craft goes through it as through any water; what
+// is made under it stays there, as in the hollow (see hear). Found by going under
+function brineAt(y, sd, r) {
+  const { mx, deep } = wallFace(y, sd);
+  if (!deep || terrain(mx - sd * 3, y) < 2) return null;
+  const a = 16 + r() * 4, b = 12 + r() * 2.5, cx = mx + sd * (a + 7), cy = y + 4, yb = cy + b * 0.05;
+  const rock = (x, yy) => terrain(x, yy) < -1;
+  for (let i = 0; i < 28; i++) {
+    const t = i / 28 * TAU;
+    if (!rock(cx + Math.cos(t) * (a + 5), cy + Math.sin(t) * (b + 5)) || !rock(cx + Math.cos(t) * a * 0.6, cy + Math.sin(t) * b * 0.6)) return null;
+  }
+  // the way in: from the trench to the hall's upper side, its floor well above the brine
+  const ox = mx - sd * 2, oy = y - 2, ix = cx - sd * a * 0.6, iy = cy - b * 0.6;
+  for (let i = 3; i <= 7; i++) for (const e of [-6, 6]) if (!rock(ox + (ix - ox) * i / 10, oy + (iy - oy) * i / 10 + e)) return null;
+  const q0 = (x, yy) => Math.hypot((x - cx) / a, (yy - cy) / b), hw = a * 1.15 + 2;
+  const s = { k: 'brine', cx, cy, yb, hx: ox, hy: oy, bx0: cx - hw, bx1: cx + hw, yz: cy + b * 1.3, sy: Math.min(oy, cy - b) - 5, ey: cy + b + 5,
+    x0: Math.min(ox, cx - a * 1.2) - 4, x1: Math.max(ox, cx + a * 1.2) + 4, y0: Math.min(oy, cy - b * 1.2) - 6, y1: cy + b * 1.2 + 6 };
+  s.lv = x => yb + 0.3 * Math.sin(x * 0.3 - S.t * 0.25) + 0.15 * Math.sin(x * 0.7 + S.t * 0.18 + 1.7);   // its top, slow
+  s.shape = (x, yy, o) => {
+    const q = q0(x, yy) + 0.1 * N(x * 0.035 + 211.3, yy * 0.035 + 17.9) + 0.04 * N(x * 0.11 + 5.5, yy * 0.11 + 71.1) + 0.012 * N(x * 0.35 + 8.8, yy * 0.35 + 1.4);
+    const sw = 3.6 + 0.4 * N(x * 0.2 + 13.3, yy * 0.2 + 2.9);
+    return Math.max(o, Math.max((1 - q) * b, sw - dSeg(x, yy, ox, oy, ix, iy)) + grain(x, yy));   // (the ground's own grain on its rock)
+  };
+  s.inside = (x, yy, mg) => x > s.bx0 && x < s.bx1 && yy < s.yz && yy > s.lv(x) + mg && q0(x, yy) < 1.3;
+  return s;
+}
+// the spiral: a shell the size of a hall, turned to stone in the trench wall, and the trench cut through it. On that
+// side it is broken open; on the other its turns go on into the rock, each narrower than the last, their walls worn
+// through here and there, so that a ping finds curve behind curve. The middle, too small, is stone. Found as the ribs
+// are, its face lit (see secSurf)
+const SHP = { R: 16, Rr: 3, off: 0.15, g: 1.75, gr: 0.1, tw: 0.3, min: 1.7, gap: 0.35 };   // radius (+ up to Rr), its middle this far into the rock (of R), each turn this much wider than the next (+ up to gr), its wall, the narrowest turn left open, how much of the wall is worn through
+function shellAt(y, sd, r) {
+  const { mx, deep } = wallFace(y, sd);
+  if (!deep || terrain(mx - sd * 3, y) < 2) return null;
+  const P = SHP, R = P.R + r() * P.Rr, cx = mx + sd * R * P.off, cy = y, g = P.g + r() * P.gr, bq = Math.log(g) / TAU, rot = r() * TAU, hand = r() < 0.5 ? -1 : 1, cp = 1 / Math.hypot(1, bq);
+  const rock = (x, yy) => terrain(x, yy) < -1;
+  for (let i = 0; i < 24; i++) {
+    const t = i / 24 * TAU;
+    for (const f of [0.35, 0.7, 1.0, 1.25]) { const x = cx + Math.cos(t) * R * f, yy = cy + Math.sin(t) * R * f; if (sd * (x - mx) > 1.5 && !rock(x, yy)) return null; }
+  }
+  const s = { k: 'shell', cx, cy, sd, R, hx: mx, hy: y, sy: cy - R - 2, ey: cy + R + 2, pc: 0, x0: cx - R - 3, x1: cx + R + 3, y0: cy - R - 3, y1: cy + R + 3 };
+  s.shape = (x, yy, o) => {
+    if (o >= 0) return o;   // the trench's water: broken open there
+    const u = x - cx, v = yy - cy, rr = Math.hypot(u, v);
+    if (rr > R || rr < 0.5) return o;
+    const th = ((Math.atan2(v, u) * hand - rot) % TAU + TAU) % TAU, sv = -Math.log(rr / R) / bq;   // the angle; how far round the spiral that radius is
+    if (sv < th) return o;   // outside its last turn
+    const ft = th + TAU * Math.floor((sv - th) / TAU), ro = R * Math.exp(-bq * ft), ri = ro / g;   // in the turn between its wall at ro (out) and at ri (in)
+    if (ro - ri < P.min) return o;   // too small: stone
+    const tw = (q, rw) => (P.tw + 0.02 * rw) * (1 + (N(q * 1.1 + rot * 5 + 7.7, 3.3) - P.gap) * 2.5);   // its wall, thinning to nothing here and there along the turns
+    return Math.max(o, Math.min(ro - rr - tw(ft, ro), rr - ri - tw(ft + TAU, ri)) * cp);
+  };
+  return s;
+}
 // the breath: a tunnel into the wall at depth y, bent a little down, to a round end
 function breathAt(y, sd, r) {
   const { mx, deep } = wallFace(y, sd);
@@ -2224,18 +2292,21 @@ function setupSecrets(sd2, force) {
         const y = 60 + r() * (k === 'wall' ? 165 : k === 'ribs' ? 205 : 280), sd = r() < 0.5 ? -1 : 1;   // (where its far end still clears the cave)
         if (!clear(k, y - 4, y + 4) || RMS.some(m => Math.abs(m.y - y) < m.b + 6)) continue;   // plainly no room here: not worth shaping
         const fits = q => !(q.ey > SRC_Y - 48 || !clear(k, q.sy, q.ey) || !apart(q));
-        s = k === 'ribs' ? ribsAt(y, sd, r, fits) : k === 'wall' ? wallAt(y, sd, r) : k === 'eye' ? eyeAt(y, sd, r) : k === 'breath' ? breathAt(y, sd, r) : hollowAt(y, sd, r);
+        s = k === 'ribs' ? ribsAt(y, sd, r, fits) : k === 'wall' ? wallAt(y, sd, r) : k === 'eye' ? eyeAt(y, sd, r) : k === 'breath' ? breathAt(y, sd, r)
+          : k === 'brine' ? brineAt(y, sd, r) : k === 'shell' ? shellAt(y, sd, r) : hollowAt(y, sd, r);
         if (s && !fits(s)) s = null;
       }
       if (s) {
         SEC.push(s); spans.push([s.sy, s.ey]);
         if (s.ear) SEC.push(s.ear);
+        if (s.k === 'brine' || s.k === 'shell') cover(s);   // (dug past what the grid held)
         break;
       }
       k = force ? null : spare.splice(spare.length > 1 ? (r() * (spare.length - 1)) | 0 : 0, 1)[0];
     }
   }
   SEC.push({ k: 'pass' });
+  BRN = SEC.find(s => s.k === 'brine') || null;
 }
 function found(s, note) {
   if (s.got) return;
@@ -2249,10 +2320,11 @@ function found(s, note) {
 // little round its middle for the rest that have a place; null for one that has none (the answer, what passes, the double)
 function secBox(s) {
   if (s.sf && s.sf.keys.size) return s.sf.bb;
+  if (s.k === 'brine') return [s.bx0 + 4, s.yb - 3, s.bx1 - 4, s.yb + 5];   // (its top, from wall to wall)
   const [x, y] = s.k === 'hollow' ? [s.cx, s.cy] : s.k === 'under' ? [(s.x0 + s.x1) / 2, (s.y0 + s.y1) / 2] : s.k === 'breath' || s.k === 'eye' ? [s.hx, s.hy] : [null, null];
   return x == null ? null : [x - 6, y - 6, x + 6, y + 6];
 }
-// THE FACE OF A SECRET (the ribs, the wall, the eye), worked out once, as the dive is set up: the rock's
+// THE FACE OF A SECRET (the ribs, the wall, the eye, the spiral), worked out once, as the dive is set up: the rock's
 // edge where the rock is its own (other than it would be without it), in patches of SSC m, each with which way it faces,
 // and only those with open water 10 m out from them along some line (something could be there to ping it). A ping's
 // rays that end on a patch, from in front of it, light it; once IDK of them are lit, from wherever and over however
@@ -2321,6 +2393,7 @@ function secStep() {
     if (s.got) continue;
     if (s.ft && S.t >= s.ft) found(s, true);
     else if (s.k === 'hollow' || s.k === 'under') { if (s.inside(sub.x, sub.y, 2)) found(s, true); }
+    else if (s.k === 'brine') { if (s.inside(sub.x, sub.y, 1.5)) found(s, true); }
     else if (s.k === 'ear') earStep(s);
     else if (s.k === 'pass') {
       if (!s.c && !S.got && !S.seal && sub.y > 110 && S.still > 20) passBy(s);   // (not under the floor: it would come up through the rock into the room; found when a ping lights it)
@@ -2490,7 +2563,7 @@ function reset(sd, at, force) {
   setupMission();
   placeLoose();
   setupGuard();
-  for (const s of SEC) if (s.k === 'ribs' || s.k === 'wall' || s.k === 'eye') secSurf(s);   // (worked out here, not in the middle of a dive)
+  for (const s of SEC) if (s.k === 'ribs' || s.k === 'wall' || s.k === 'eye' || s.k === 'shell') secSurf(s);   // (worked out here, not in the middle of a dive)
   if (at && at.b) for (const [x, y] of at.b) beasts.push(newBeast(x, y));
 }
 
@@ -2625,7 +2698,7 @@ function place(b, r0, r1, side, dir = 1) {
 // law 1: a sound made at (x, y), heard rad m off (times its ear). Loud: it comes fast to where the sound was; faint:
 // slowly, unless it is already coming fast. Seen, it does not listen. (v, nojump: no longer used)
 function hear(x, y, rad, loud, soft, v, nojump) {
-  if (SEC.some(s => (s.k === 'hollow' || s.k === 'under') && s.inside(x, y, 0))) return;   // a sound made in the hollow stays in it; so does one made under the floor
+  if (SEC.some(s => (s.k === 'hollow' || s.k === 'under' || s.k === 'brine') && s.inside(x, y, 0))) return;   // a sound made in the hollow stays in it; so does one made under the floor, or under the brine
   for (const b of beasts) {
     const h = b.seg[0], d = Math.hypot(h.x - x, h.y - y);
     if (b.dorm) { if (loud && d < 14) wakeTrap(b); continue; }
@@ -2958,7 +3031,7 @@ function ping(free) {
   }
   for (const s of SEC) {
     if (s.k === 'ear' && s.st === 1 && !free && s.inside(sub.x, sub.y, 0)) { s.n++; s.lp = S.t; }
-    if (s.k === 'ribs' || s.k === 'wall' || s.k === 'eye') secLit(s, d, n, rr);   // lit enough of it, it is found (see secSurf)
+    if (s.k === 'ribs' || s.k === 'wall' || s.k === 'eye' || s.k === 'shell') secLit(s, d, n, rr);   // lit enough of it, it is found (see secSurf)
   }
   if (EV.cur && S.flow > 0.2) {   // what drifts in the running water shows which way it runs
     const cu = EV.cur;
@@ -3189,7 +3262,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b84';
+const BUILD = 'b85';
 // a newer page than this one is up: go to it, between dives only (a phone keeps the old page a while, and an open tab
 // keeps it for good). Asked at load, on coming back to the tab, and back at the title after a dive
 function freshen() {
