@@ -66,8 +66,9 @@ function mkNoise(sd) {
 let N = mkNoise(1), seed = 1;
 /* ---------- each dive rolls its own: the place, its ground, the task, the thing's temper, a happening or two ---------- */
 // SITE, the shape of the place: shaft (one trench, straight down), fork (it splits; each arm ends in a cave), rooms (a
-// string of wide chambers on narrow throats; one has its roof hung with stalactites), slope (long sloping galleries, back and forth), abyss (a void wider than
-// a ping reaches, spires standing in it, pits in its floor). VAR, the shaft only: plain | canyon (narrow, tight bends) |
+// string of wide chambers on narrow throats; one has its roof hung with stalactites), slope (long sloping galleries, back
+// and forth; stones lie on the floor of one), abyss (a void wider than a ping reaches, spires standing in it, pits in
+// its floor). VAR, the shaft only: plain | canyon (narrow, tight bends) |
 // maze (worm tunnels either side). BIO, the ground: rock (bare and broken), vent (hot springs: chimneys, and a hiss
 // that fills the ear), silt (soft and lumpy: a knock raises a cloud no ping goes through), basalt (columns standing
 // in the walls: hard, so a knock rings out and carries), bone (pitted walls, the remains of large things, and the
@@ -755,7 +756,7 @@ function tgrad(x, y) { const h = 0.15; return [(terrain(x + h, y) - terrain(x - 
 // The first is always a weight, early (35 to 150 m) and close by the way, where nothing that hears is about yet
 // (the thing comes at 300 m): to touch, and see it fall, and hear where it lands, with nothing to pay for it
 function placeLoose() {
-  roofG = null;
+  GRP = [];
   const y0 = 130, y1 = SRC_Y - 30, V = ['stone', 'drip', 'cable'], o = (crng() * 3) | 0;
   let n = 0;
   W1 = null;
@@ -768,7 +769,12 @@ function placeLoose() {
   for (let k = 0; n < LOOSE.n && k < 12; k++) if (looseAt(V[(o + k) % 3], y0, y1)) n++;   // a stretch with no room for one: anywhere else
   if (SITE === 'abyss') hangingWood();
   if (SITE === 'rooms') stalactiteRoof();
+  if (SITE === 'slope') scree();
 }
+// a lot of small loose ones lying together (the stalactite roof, the scree) are named once, as a lot, not each one:
+// GRP, each lot's name, where they lie (bb), and when a ping first came back off one of them (lab)
+let GRP = [];
+const group = (got, nm, half) => { const G = { nm, lab: -99, bb: [Math.min(...got.map(c => c.x - c.r)), Math.min(...got.map(c => c.y - half(c))), Math.max(...got.map(c => c.x + c.r)), Math.max(...got.map(c => c.y + half(c)))] }; for (const c of got) c.grp = G; GRP.push(G); };
 // THE HANGING WOOD, in the open abyss only: low in the void, where the way crosses it, lines hang from the dome, up to
 // WOOD.n of them, WOOD.gap m or more apart, each with its weight somewhere in that stretch (WOOD.f0 to WOOD.f1 of the
 // way down the void), at most WOOD.span m to either side of the way at its depth. Above it the way is kept clear of them; in it they stand across the way, and a craft gets
@@ -799,10 +805,8 @@ function hangingWood() {
 // with stalactites, grown when the cave was dry: up to ROOF.n of them, their roots ROOF.gap m or more apart, most short, a
 // few long (ROOF.s0 to ROOF.s1 of a lone one's length). The way goes through the middle of the room, well under them,
 // so a craft touches one only by going up to the roof. Each is a loose one like any other: touched, it breaks off,
-// falls to the floor of the room, and lands as loud as a ping. Named once, the lot of them (roofG: where they are,
-// and when a ping first came back off one), not each one
-let roofG = null;
-const ROOF = { n: 28, min: 14, gap: 0.4, w: 0.92, s0: 0.5, s1: 1.4, fall: 10, clr: 3.6 };
+// falls to the floor of the room, and lands as loud as a ping
+const ROOF = { n: 12, min: 8, gap: 0.4, w: 0.92, s0: 0.5, s1: 1.4, fall: 10, clr: 3.6 };
 function stalactiteRoof() {
   for (const m of RMS.slice().sort((p, q) => q.y - p.y)) {
     const got = [];
@@ -820,14 +824,43 @@ function stalactiteRoof() {
       if (!ok || fl == null || fl - top < ROOF.fall || CAV.some(q => Math.hypot(q.x - x, q.y - y) < 26) || y > SRC_Y - 20) continue;
       if (things.some(o => !o.L && Math.hypot(o.x - x, o.y - y) < o.r + 3) || SEC.some(q => q.shape && x > q.x0 - 3 && x < q.x1 + 3 && y > q.y0 - 3 && y < q.y1 + 3)) continue;
       const c = mkThing('drip', x, y, 0);   // its root a little into the rock
-      c.ln = s; c.r = 2.4 * Math.max(0.6, s); c.loose = 'drip'; c.st = 'set'; c.roof = true;
+      c.ln = s; c.r = 2.4 * Math.max(0.6, s); c.loose = 'drip'; c.st = 'set';
       got.push(c);
     }
     if (got.length >= ROOF.min) {
       things.push(...got);
-      roofG = { lab: -99, bb: [Math.min(...got.map(c => c.x)) - 1, Math.min(...got.map(c => c.y - 1.9 * c.ln)), Math.max(...got.map(c => c.x)) + 1, Math.max(...got.map(c => c.y + 1.9 * c.ln))] };
+      group(got, ['종유석 무리', 'stalactites'], c => 1.9 * c.ln);
       return;
     }
+  }
+}
+// THE SCREE, in the sloping galleries only: on the floor of one gallery (the deepest with the room for it), part way
+// down it, a stretch of stones fallen from its roof, up to SCREE.n of them, small (SCREE.r0 to SCREE.r1 m). Touched,
+// the one touched and those lying against it (within SCREE.near m) come away and roll on down the gallery, knocking as
+// they go (each knock a faint sound, law 1: the sound of them goes off down the slope), and where the last of them
+// comes to rest there is a sound as loud as a ping (only where, given a push, they would roll SCREE.roll m or more).
+// Going down, they roll on ahead of the craft; coming up, behind it
+const SCREE = { n: 32, min: 16, r0: 0.45, r1: 0.85, dy: 16, f0: 0.2, f1: 0.5, near: 2.6, roll: 18 };
+function scree() {
+  const ls = RMS.map(m => m.y - 1).sort((a, b) => a - b), legs = ls.map((y, i) => [i ? ls[i - 1] : 40, y]).reverse();   // (a landing at the foot of each)
+  for (const [ya, yb] of legs) for (let tr = 0; tr < 3; tr++) {
+    const s0 = ya + (yb - ya) * (SCREE.f0 + (SCREE.f1 - SCREE.f0) * crng()), got = [];
+    for (let k = 0; k < 900 && got.length < SCREE.n; k++) {
+      const y = s0 + crng() * SCREE.dy, x = axis(y) + (crng() * 2 - 1) * 3, fl = floorBelow(x, y, 14), r = SCREE.r0 + (SCREE.r1 - SCREE.r0) * crng() ** 1.5;
+      if (fl == null) continue;
+      const [gx, gy] = tgrad(x, fl - 0.3), gl = Math.hypot(gx, gy) || 1, nx = gx / gl, ny = gy / gl;   // out of the rock
+      if (ny > -0.6) continue;   // a floor, not a wall
+      const c = mkThing('stone', x, fl - r, 0);
+      c.r = r;
+      for (let q = 0; q < 40 && terrain(c.x, c.y) < r + 0.03; q++) { c.x += nx * 0.1; c.y += ny * 0.1; }
+      if (got.some(o => Math.hypot(o.x - c.x, o.y - c.y) < o.r + r + 0.25) || core(c.x, c.y) < r + 2.6 || CAV.some(q => Math.hypot(q.x - c.x, q.y - c.y) < 26)) continue;
+      if (things.some(o => !o.L && Math.hypot(o.x - c.x, o.y - c.y) < o.r + r + 2) || SEC.some(q => q.shape && c.x > q.x0 - 3 && c.x < q.x1 + 3 && c.y > q.y0 - 3 && c.y < q.y1 + 3)) continue;
+      c.loose = 'stone'; c.st = 'set'; c.scree = true; c.dn = ny * nx < 0 ? [-ny, nx] : [ny, -nx];   // (along the floor, downhill)
+      got.push(c);
+    }
+    if (got.length < SCREE.min) continue;
+    const far = [0.25, 0.5, 0.75].map(f => { const c = got[(got.length * f) | 0]; return rollFar(c, c.dn[0] * LOOSE.push, c.dn[1] * LOOSE.push, 12); }).sort((a, b) => a - b)[1];
+    if (far >= SCREE.roll) { things.push(...got); group(got, ['돌 무더기', 'scree'], c => c.r); return; }
   }
 }
 let W1 = null;   // the first weight's floor: where it will land (nothing that hears is set down near it, see setupGuard)
@@ -910,6 +943,8 @@ function rollStep(c, dt) {
   c.calm = sp < 0.3 ? (c.calm || 0) + dt : 0;
   return c.calm > 0.6;
 }
+// how far it would have gone, pushed (vx, vy), when it came to rest (or T s on, if it had not by then)
+function rollFar(c0, vx, vy, T) { const c = { x: c0.x, y: c0.y, r: c0.r, vx, vy }; for (let t = 0; t < T; t += 1 / 30) if (rollStep(c, 1 / 30)) break; return Math.hypot(c.x - c0.x, c.y - c0.y); }
 // where it would come to rest, pushed (vx, vy): null if it would not (14 s) or would end in rock
 function rollOut(c0, vx, vy) {
   const c = { x: c0.x, y: c0.y, r: c0.r, vx, vy };
@@ -926,6 +961,10 @@ function looseStep() {
       if (S.stage !== 'play' || dd > c.r + 4 || Math.min(sdThing(c, sub.x, sub.y), c.w ? sdThing(c.w, sub.x, sub.y) : 1e9) > C.subR + LOOSE.touch) continue;
       c.st = 'go'; c.t0 = S.t; c.vx = c.vy = 0;
       if (c.loose === 'stone') { const ux = (c.x - sub.x) / (dd || 1), uy = (c.y - sub.y) / (dd || 1); c.vx = ux * LOOSE.push; c.vy = uy * LOOSE.push; }
+      if (c.scree) {   // and those lying against it, a moment after: all of them one slide (see land)
+        const sl = { left: 1, at: null }; c.slide = sl;
+        for (const o of things) if (o.scree && o.st === 'set' && Math.hypot(o.x - c.x, o.y - c.y) < SCREE.near) { o.st = 'go'; o.t0 = S.t + Math.random() * 0.35; o.vx = c.vx * 0.8; o.vy = c.vy * 0.8; o.slide = sl; sl.left++; }
+      }
       sfx.crack(0, c.loose);
       continue;
     }
@@ -942,8 +981,11 @@ function looseStep() {
     if (c.st === 'move') {
       let rest = null;
       if (c.loose === 'stone') {
-        if (rollStep(c, dt) || S.t - c.t0 > 14) rest = [c.x, c.y + c.r];
-        else if (c.hit > 0.6 && S.t >= (c.kT || 0) && dd < 120) { c.kT = S.t + 0.3; sfx.knock(dd); }   // knocking its way down: only heard
+        if (rollStep(c, dt) || S.t - c.t0 > (c.slide ? 30 : 14)) rest = [c.x, c.y + c.r];
+        else if (c.hit > 0.6 && S.t >= (c.kT || 0)) {   // knocking its way down: only heard (and by the thing too, faintly: law 1)
+          c.kT = S.t + 0.3; hear(c.x, c.y, C.hearBump, false, true);
+          if (dd < 120) sfx.knock(dd, 0, c.slide ? 0.5 : 1);
+        }
       } else {
         const hb = c.loose === 'drip' ? 1.9 * (c.ln || 1) : 0.8;
         c.vy = Math.min(LOOSE.vmax, (c.vy || 0) + LOOSE.g * dt); c.y += c.vy * dt;
@@ -961,6 +1003,12 @@ function looseStep() {
 function land(c, x, y) {
   c.st = 'down'; c.solid = true; c.vx = c.vy = 0; c.sf = null; c.cov = 0;
   if (c.loose === 'drip') { c.brk = true; turn(c, (Math.random() < 0.5 ? -1 : 1) * (1.1 + Math.random() * 0.3)); c.y = y - 0.6 * Math.sqrt(c.ln || 1); }
+  if (c.slide) {   // a slide: one sound, where the farthest down of it lies, once the last has come to rest
+    const s = c.slide;
+    if (!s.at || y > s.at[1]) s.at = [x, y];
+    if (--s.left > 0) return;
+    [x, y] = s.at;
+  }
   bang(x, y, c);
 }
 // as loud as a ping, from where it came to rest: heard by the thing (law 1), drawn as a sound's rings, in the ear
@@ -1097,7 +1145,7 @@ function hitThing(c, pts, ox, oy) {
   c.seen = S.t;
   if (c.kind === 'ghost') { if (!c.self && !c.gone) c.gone = S.t + 0.7; return; }
   if (c.id || c.kind === 'sos') return;   // (the buoy is not scanned: it is picked up)
-  if (c.roof) { c.nm = true; if (roofG.lab < 0) roofG.lab = S.t; return; }   // (named with the rest of the roof)
+  if (c.grp) { c.nm = true; if (c.grp.lab < 0) c.grp.lab = S.t; return; }   // (named with the rest of its lot)
   if (c.loose) { if (!c.nm) { c.nm = true; c.lab = S.t; } return; }   // a loose one is not a contact: its name, at the first return, and no number
   if (KNOWN.has(c.kind)) { identify(c); return; }   // a kind known before (this dive or any): known at the first return
   const F = surf(c);
@@ -3111,7 +3159,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b80';
+const BUILD = 'b81';
 // a newer page than this one is up: go to it, between dives only (a phone keeps the old page a while, and an open tab
 // keeps it for good). Asked at load, on coming back to the tab, and back at the title after a dive
 function freshen() {
@@ -3364,7 +3412,7 @@ function marks(X, Y, k, ppm) {
     if (x < -80 || y < -80 || x > SW + 80 || y > SH + 80) continue;
     const since = S.t - c.seen, lab = S.t - c.lab;
     if (c.kind === 'sos') continue;   // the buoy: no corners, no track; what it is, its call says
-    if (c.roof) { if (c.nm) { g.fillStyle = `rgba(${INK},0.22)`; g.fillRect(x - 1.5 * k, y - 1.5 * k, 3 * k, 3 * k); } continue; }   // (see the roof, below)
+    if (c.grp) { if (c.nm) { g.fillStyle = `rgba(${INK},0.22)`; g.fillRect(x - 1.5 * k, y - 1.5 * k, 3 * k, 3 * k); } continue; }   // (see the lots, below)
     if ((c.id || c.nm) && lab > 3.5) { if (!c.seg && !c.mob) { g.fillStyle = `rgba(${INK},0.22)`; g.fillRect(x - 1.5 * k, y - 1.5 * k, 3 * k, 3 * k); } continue; }
     let a = c.id || c.nm ? 1 - lab / 3.5 : since < 2 ? 1 - since / 2 : 0;
     if (a <= 0) continue;
@@ -3395,14 +3443,14 @@ function marks(X, Y, k, ppm) {
       g.fillStyle = `rgba(${INK},${a * 0.85})`; g.fillRect(px, py, L * f, 2 * k);
     }
   }
-  // the stalactite roof: corners about the lot of them, and their name, at the first return off one
-  if (roofG && S.t - roofG.lab < 3.5) {
-    const a = 1 - (S.t - roofG.lab) / 3.5, b = roofG.bb, x0 = X(b[0]) - 4 * k, y0 = Y(b[1]) - 4 * k, x1 = X(b[2]) + 4 * k, y1 = Y(b[3]) + 4 * k, e = Math.min(14 * k, (x1 - x0) * 0.3, (y1 - y0) * 0.3);
+  // a lot (see GRP): corners about the lot of them, and its name, at the first return off one
+  for (const G of GRP) if (S.t - G.lab < 3.5) {
+    const a = 1 - (S.t - G.lab) / 3.5, b = G.bb, x0 = X(b[0]) - 4 * k, y0 = Y(b[1]) - 4 * k, x1 = X(b[2]) + 4 * k, y1 = Y(b[3]) + 4 * k, e = Math.min(14 * k, (x1 - x0) * 0.3, (y1 - y0) * 0.3);
     g.strokeStyle = `rgba(${INK},${a * 0.8})`; g.beginPath();
     for (const [cx, cy, sx, sy] of [[x0, y0, 1, 1], [x1, y0, -1, 1], [x1, y1, -1, -1], [x0, y1, 1, -1]]) { g.moveTo(cx, cy + sy * e); g.lineTo(cx, cy); g.lineTo(cx + sx * e, cy); }
     g.stroke();
     g.fillStyle = `rgba(${INK},${a * 0.85})`; g.font = `${Math.round(13 * k)}px ${KOR}`; g.textAlign = 'left'; g.textBaseline = 'bottom';
-    const txt = say('종유석 무리', 'stalactites'), tw = g.measureText(txt).width;
+    const txt = say(...G.nm), tw = g.measureText(txt).width;
     let lx = Math.max(40 * k, Math.min(x0, SW - 52 * k - tw)), ly = Math.max(112 * k, Math.min(SH - 170 * k, y0 - 4 * k));
     if (lx + tw > tagX && ly > tagY - 14 * k && ly - 15 * k < tagY + 14 * k) ly = tagY - 16 * k;
     for (let q = 0; q < 6; q++) { const o = put.find(r => lx < r[0] + r[2] + 6 * k && r[0] < lx + tw + 6 * k && ly > r[1] - 15 * k && ly - 15 * k < r[1]); if (!o) break; ly = o[1] - 16 * k; }
@@ -4377,10 +4425,10 @@ const sfx = (() => {
       const r = src(brown, true), rl = filt('lowpass', 150); r.connect(rl); env(rl, t + 0.15, 0.3, 0.8 * v, 3.0, out); r.start(t); r.stop(t + 3.8);
     },
     // a knock on rock, far off: duller the farther
-    knock(d, delay = 0) {
+    knock(d, delay = 0, lv = 1) {
       if (!A) return; const t = A.currentTime + delay, s = src(brown), lp = filt('lowpass', Math.max(180, 900 - d * 4)), o = A.createOscillator(), out = [this._far(d, 0, t, 0.4, { send: 1 })];
-      s.connect(lp); env(lp, t, 0.003, 0.5, 0.18, out); s.start(t); s.stop(t + 0.3);
-      o.frequency.value = 96; env(o, t, 0.003, 0.2, 0.25, out); o.start(t); o.stop(t + 0.35);
+      s.connect(lp); env(lp, t, 0.003, 0.5 * lv, 0.18, out); s.start(t); s.stop(t + 0.3);
+      o.frequency.value = 96; env(o, t, 0.003, 0.2 * lv, 0.25, out); o.start(t); o.stop(t + 0.35);
     },
     // taken: a blow to the hull, and nothing after it
     seize(d) {
