@@ -39,7 +39,7 @@ const C = {
   view: 50,                 // meters across the shorter screen side
   subR: 1.1, acc: 7.5, drag: 1.5, vmax: 4.6, bumpV: 1.1,
   ps: 42, range: 46, cd: 1.4, rays: 600, fade: 1.8, hold: 7, nzFar: 45,
-  hearPing: 200, hearBump: 30, callSpeed: 55,
+  hearPing: 200, hearBump: 30, cryT: 10, callSpeed: 55,
   hunt: 9.0, chase: 4.6, drift: 2.2, roam: 1.0, search: 3.0, rockK: 0.5, deafR: 30, deafT: 3,
   senseMin: 3, senseMax: 12, nearR: 20, catchR: 2.0, searchT: 18, searchR: 18, huntErr: 0.02, leash: 140, segN: 11, segGap: 1.25, jumpMin: 60,
 };
@@ -1402,9 +1402,9 @@ function huntStart(x, y) {
   // sleeps on), and below, what was not yet about wakes and comes
   for (const b of beasts) {
     if (b.dorm) continue;
-    b.guard = null; b.mode = 'drift'; b.tx = x; b.ty = y;
+    b.guard = null; b.mode = 'drift'; b.tx = x; b.ty = y; cry(b);
   }
-  for (let i = beasts.filter(b => !b.dorm).length; i < BT.n; i++) { const b = newBeast(0, 0); if (place(b, 70, 90, true, -1)) { b.mode = 'drift'; b.tx = x; b.ty = y; beasts.push(b); } }
+  for (let i = beasts.filter(b => !b.dorm).length; i < BT.n; i++) { const b = newBeast(0, 0); if (place(b, 70, 90, true, -1)) { b.mode = 'drift'; b.tx = x; b.ty = y; beasts.push(b); cry(b); } }
   const live = beasts.filter(b => !b.dorm);
   let src = live[0];
   for (const b of live) if (Math.hypot(b.seg[0].x - sub.x, b.seg[0].y - sub.y) < Math.hypot(src.seg[0].x - sub.x, src.seg[0].y - sub.y)) src = b;
@@ -2420,21 +2420,30 @@ function hear(x, y, rad, loud, soft, v, nojump) {
     if (d > rad * (BT.ear || 1) || b.mode === 'chase') continue;
     if (b.guard && Math.hypot(x - b.guard.x, y - b.guard.y) > b.guard.R + 10) continue;   // the warden hears only what is made on its ground
     if (soft && b.mode === 'hunt') continue;
-    const e = d * C.huntErr;
+    const e = d * C.huntErr, calm = b.mode !== 'hunt' && b.mode !== 'drift';
     b.tx = x + (Math.random() * 2 - 1) * e; b.ty = y + (Math.random() * 2 - 1) * e;
     b.mode = soft ? 'drift' : 'hunt'; b.why = loud ? 'ping' : soft ? 'soft' : 'bump'; b.homing = false; b.post = null; b.ov = false;
+    if (calm) cry(b);
   }
+}
+// it turns: on a sound (law 1), on the box torn loose, on the craft seen (law 2). It cries out as it turns (see sfx.spot:
+// the bigger kinds roar, the rest wail), heard from where it is, fainter the farther; once in C.cryT s, so a second ping
+// while it comes, or the sight of the craft as it gets there, does not set it off again
+function cry(b) {
+  if (S.stage !== 'play' || S.t - (b.cryT || -99) < C.cryT) return;
+  b.cryT = S.t;
+  const h = b.seg[0], d = Math.hypot(h.x - sub.x, h.y - sub.y);
+  sfx.spot(d, Math.max(-1, Math.min(1, (h.x - sub.x) / 20)), BT.scale > 1);
+  earAdd(h.x, h.y, 1.4, 200, 1, b);
 }
 // law 2's reach: how far off it knows the craft, by how fast the craft goes (C.senseMin held still, C.senseMax flat out)
 function senseR() { return C.senseMin + (C.senseMax - C.senseMin) * Math.min(1, Math.hypot(sub.vx, sub.vy) / C.vmax); }
 // b.why / b.wh: what last set it going, and what it was doing before it saw the craft (read by the test bot only)
-// it has seen the craft and turns on it: its cry (see sfx.spot: the bigger kinds roar, the rest wail), the glass shakes and stutters;
-// nothing more is told than that it has seen (and nothing of it is shown: only a ping shows it)
+// it has seen the craft and turns on it: its cry (see cry; not again if it cried as it set out), the glass shakes and
+// stutters; nothing more is told than that it has seen (and nothing of it is shown: only a ping shows it)
 function spotted(b, d) {
-  const h = b.seg[0];
-  sfx.spot(d, Math.max(-1, Math.min(1, (h.x - sub.x) / 20)), BT.scale > 1);
+  cry(b);
   S.shake = Math.max(S.shake, 6); S.glitch = Math.max(S.glitch || 0, 0.9);
-  earAdd(h.x, h.y, 1.4, 60, 1, b);
 }
 function stepBeast(b, dt) {
   if (b.dorm) return;
@@ -2963,7 +2972,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b77';
+const BUILD = 'b78';
 // a newer page than this one is up: go to it, between dives only (a phone keeps the old page a while, and an open tab
 // keeps it for good). Asked at load, on coming back to the tab, and back at the title after a dive
 function freshen() {
@@ -3990,11 +3999,11 @@ const sfx = (() => {
       if (pn) { pn.pan.value = p; g.connect(pn); pn.connect(M); pn.connect(s); } else { g.connect(M); g.connect(s); }
       s.connect(wet); return g;
     },
-    // the bigger kinds, seen and turning on the craft: a roar about 350 Hz, a clean shriek for its first 0.3 s, then
+    // the bigger kinds, turning (on a sound, or on the craft seen): a roar about 350 Hz, a clean shriek for its first 0.3 s, then
     // rough, breaking into lower periods now and then, darker and lower in a dip at 2.1 - 2.9 s, and a thin whine
     // about 760 Hz as it dies (see spot)
     spotRoar(d, p = 0) {
-      if (!A) return; const t = A.currentTime, v = Math.max(0.35, 1 - d / 40), out = this._out(p, 0.6, 0.35 * CRY), stop = t + 4.6;
+      if (!A) return; const t = A.currentTime, v = Math.max(0.35, 1 - d / 40) * Math.max(0.35, 1 - Math.max(0, d - 40) / 120), out = this._out(p, 0.6, 0.35 * CRY), stop = t + 4.6;
       const pre = A.createGain(), hp = filt('highpass', 95, 0.7), lp = filt('lowpass', 1250, 0.8), lp2 = filt('lowpass', 2400, 0.7), lv = A.createGain(); lv.gain.value = 0.5 * v;
       pre.connect(hp); hp.connect(lp); lp.connect(lp2); lp2.connect(lv); lv.connect(out);
       const src1 = A.createGain();
@@ -4022,10 +4031,10 @@ const sfx = (() => {
       this._shape(ag, t, [[0.05, -14], [0.2, 0], [1.9, -2], [2.3, -5], [2.8, -2], [3.2, -8], [3.35, -26], [3.5, -60]], [out]);
       n.start(t); n.stop(stop); ai.start(t); ai.stop(stop);
     },
-    // the rest, seen and turning on the craft: a rough low hum about 390 Hz (noise-like), and out of it a nearly pure
+    // the rest, turning (on a sound, or on the craft seen): a rough low hum about 390 Hz (noise-like), and out of it a nearly pure
     // wail about 800 Hz wavering unevenly from 0.55 s, carrying on faintly under the hum as it dies (see spot)
     spotWail(d, p = 0) {
-      if (!A) return; const t = A.currentTime, v = Math.max(0.35, 1 - d / 40), out = this._out(p, 0.8, 0.205 * CRY), stop = t + 2.6;
+      if (!A) return; const t = A.currentTime, v = Math.max(0.35, 1 - d / 40) * Math.max(0.35, 1 - Math.max(0, d - 40) / 120), out = this._out(p, 0.8, 0.205 * CRY), stop = t + 2.6;
       const pre = A.createGain(), l1 = filt('lowpass', 1150, 0.8), l2 = filt('lowpass', 1300, 0.7), lv = A.createGain(); lv.gain.value = 0.6 * v;
       pre.connect(l1); l1.connect(l2); l2.connect(lv); lv.connect(out);
       // the hum: narrow noise at 395 Hz and at 200 Hz, and a faint rough voice at 98 Hz through 395
@@ -4050,7 +4059,8 @@ const sfx = (() => {
       const rm = src(brown, true), rb = filt('lowpass', 150, 0.7), rg = A.createGain(); rg.gain.value = 1.2; rm.connect(rb); rb.connect(rg);
       this._shape(rg, t, [[0.05, -6], [0.5, -5], [0.7, 0], [1.3, -2], [1.8, -5], [2.1, -12], [2.3, -45]], [pre]); rm.start(t); rm.stop(stop);
     },
-    // it has seen the craft and turns on it: the bigger kinds (BT.scale > 1: keen, guard) roar, the rest wail
+    // it turns on a sound or on the craft (see cry): the bigger kinds (BT.scale > 1: keen, guard) roar, the rest wail;
+    // d m off, fainter past 40 m
     spot(d, p = 0, big) { if (A) this.cryT = A.currentTime; if (big) this.spotRoar(d, p); else this.spotWail(d, p); },
     // the glass goes out: a soft falling tone
     off() {
