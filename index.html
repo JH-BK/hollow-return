@@ -428,12 +428,30 @@ function grad(x, y) { const h = 0.15; return [(open(x + h, y) - open(x - h, y)) 
 // everything else still meet the level water line
 const swell = x => 0.5 * Math.sin(x * 0.4 - S.t * 0.5) + 0.25 * Math.sin(x * 0.85 + S.t * 0.65 + 1.3) + 0.12 * Math.sin(x * 1.8 - S.t * 1.1 + 0.4);
 const sea = (x, y) => y < 2 ? Math.min(y - swell(x), y < 0 ? 9 : open(x, y)) : open(x, y);
+// a ray: in steps, by how far the rock is (a quarter of it, up to 1.2 m); then the edge, halving. For a ping, out
+// of every thing's box (castNear: each as open() has it, where the thing begins to count), the steps are longer
+// (FARSTEP: the rock no nearer than the field says, there, as near as a ping can tell), but never more than 2 m into
+// the next box along the ray (a thing lies a good 2.5 m inside its box)
+const FARSTEP = { f: 0.45, max: 4 };
+let castNear = null;
 function cast(px, py, a, maxR) {
-  const dx = Math.cos(a), dy = Math.sin(a), open = sea;
+  const dx = Math.cos(a), dy = Math.sin(a), open = sea, B = castNear, iv = [];
+  if (B) for (let i = 0; i < B.length; i += 4) {   // where along the ray it is in each box: [in, out]
+    let t0 = -1e9, t1 = 1e9;
+    if (Math.abs(dx) < 1e-9) { if (px < B[i] || px > B[i + 2]) continue; } else { const u = (B[i] - px) / dx, w = (B[i + 2] - px) / dx; t0 = Math.max(t0, Math.min(u, w)); t1 = Math.min(t1, Math.max(u, w)); }
+    if (Math.abs(dy) < 1e-9) { if (py < B[i + 1] || py > B[i + 3]) continue; } else { const u = (B[i + 1] - py) / dy, w = (B[i + 3] - py) / dy; t0 = Math.max(t0, Math.min(u, w)); t1 = Math.min(t1, Math.max(u, w)); }
+    if (t0 <= t1 && t1 > 0 && t0 < maxR) iv.push(t0, t1);
+  }
   let t = 0.2, v = open(px + dx * t, py + dy * t);
   if (v < 0) return t;
   while (t < maxR) {
-    const t2 = t + Math.min(1.2, Math.max(0.2, v * 0.25)), v2 = open(px + dx * t2, py + dy * t2);
+    let st = Math.min(1.2, Math.max(0.2, v * 0.25));
+    if (B) {
+      let nx = 1e9;
+      for (let i = 0; i < iv.length; i += 2) { if (t >= iv[i] && t <= iv[i + 1]) { nx = -1; break; } if (iv[i] > t && iv[i] < nx) nx = iv[i]; }
+      if (nx > 0) st = Math.max(st, Math.min(FARSTEP.max, Math.max(0.2, v * FARSTEP.f), nx - t + 2));
+    }
+    const t2 = t + st, v2 = open(px + dx * t2, py + dy * t2);
     if (v2 < 0) {
       let lo = t, hi = t2;
       for (let k = 0; k < 7; k++) { const m = (lo + hi) / 2; if (open(px + dx * m, py + dy * m) < 0) hi = m; else lo = m; }
@@ -1627,8 +1645,12 @@ function towStep(dt) {
 // what this dive turned out to be, by name; a name never met before is marked once
 // and the plain ones, which are no find: by name only where the place is shown (see counter)
 const PN = tr({ shaft: ['곧은 해구', 'straight trench'], rock: ['맨 바위', 'bare rock'] });
-// where the craft is now: the place (or its variant), the ground, and the stretch, if it is in one (hush, echo)
-const here = () => [VAR !== 'plain' ? CN[VAR] : SITE === 'shaft' ? PN.shaft : CN[SITE], BIO === 'rock' ? PN.rock : CN[BIO], ...['hush', 'echo'].filter(z => inZone(z, sub.y)).map(z => CN[z])];
+// where the craft is now: the place (or its variant), the ground, and the stretch, if it is in one (hush, echo). A
+// find not yet brought back from (seen) is '??' here: it is named once a dive that met it comes back up
+const here = () => {
+  const nm = k => LAND.has(k) && !seen.has(k) ? '??' : CN[k];
+  return [VAR !== 'plain' ? nm(VAR) : SITE === 'shaft' ? PN.shaft : nm(SITE), BIO === 'rock' ? PN.rock : nm(BIO), ...['hush', 'echo'].filter(z => inZone(z, sub.y)).map(nm)];
+};
 const CN = tr({ fork: ['갈래 해구', 'forked trench'], rooms: ['큰 방', 'great chambers'], slope: ['비탈 갱도', 'sloping shaft'], abyss: ['열린 심연', 'open abyss'],
   canyon: ['좁은 협곡', 'narrow canyon'], maze: ['동굴 미로', 'cave maze'], vent: ['열수 지대', 'vent field'], silt: ['퇴적층', 'silt beds'], basalt: ['주상 절리', 'basalt columns'], bone: ['뼈 무덤', 'boneyard'],
   keen: ['귀 밝은 것', 'the keen-eared one'], still: ['숨죽인 것', 'the still one'], guard: ['지키는 것', 'the warden'], mimic: ['흉내 내는 것', 'the mimic'],
@@ -2872,7 +2894,9 @@ function ping(free) {
   S.queued = false; S.still = 0;
   const n = C.rays, d = new Float32Array(n), hits = [];
   const rr = S.inFall ? C.range * FALLK : C.range;
-  castAll = true; for (let i = 0; i < n; i++) d[i] = cast(sub.x, sub.y, i / n * TAU, rr); castAll = false;
+  castNear = [];   // (each thing's box, as open() has it: see cast)
+  for (const c of nearC.concat(movC)) { const m = c.r + 2.5; if (Math.abs(c.x - sub.x) < rr + m && Math.abs(c.y - sub.y) < rr + m) castNear.push(c.x - m, c.y - m, c.x + m, c.y + m); }
+  castAll = true; for (let i = 0; i < n; i++) d[i] = cast(sub.x, sub.y, i / n * TAU, rr); castAll = false; castNear = null;
   for (const c of clouds) {   // a cloud: the ray ends at its near edge in a scatter of grains, and shows nothing past it
     const r = cloudR(c), dx = c.x - sub.x, dy = c.y - sub.y, dc = Math.hypot(dx, dy);
     if (r < 0.5) continue;
@@ -2960,6 +2984,7 @@ function ping(free) {
       const di = d[i];
       if (di < 0) continue;
       const a = i / n * TAU, hx = sub.x + Math.cos(a) * di, hy = sub.y + Math.sin(a) * di;
+      if (Math.abs(hx - c.x) > c.r + 2.5 || Math.abs(hy - c.y) > c.r + 2.5) continue;   // (as open() has it)
       if (sdThing(c, hx, hy) < 0.2) { m++; if (di < dm) dm = di; pts.push(hx, hy, Math.max(0.3, di * TAU / n * 0.7)); }
     }
     if (m >= 2) pend.push({ c, t: S.t + dm / C.ps, pts, ox: sub.x, oy: sub.y });
@@ -3164,7 +3189,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b83';
+const BUILD = 'b84';
 // a newer page than this one is up: go to it, between dives only (a phone keeps the old page a while, and an open tab
 // keeps it for good). Asked at load, on coming back to the tab, and back at the title after a dive
 function freshen() {
