@@ -66,7 +66,7 @@ function mkNoise(sd) {
 let N = mkNoise(1), seed = 1;
 /* ---------- each dive rolls its own: the place, its ground, the task, the thing's temper, a happening or two ---------- */
 // SITE, the shape of the place: shaft (one trench, straight down), fork (it splits; each arm ends in a cave), rooms (a
-// string of wide chambers on narrow throats), slope (long sloping galleries, back and forth), abyss (a void wider than
+// string of wide chambers on narrow throats; one has its roof hung with stalactites), slope (long sloping galleries, back and forth), abyss (a void wider than
 // a ping reaches, spires standing in it, pits in its floor). VAR, the shaft only: plain | canyon (narrow, tight bends) |
 // maze (worm tunnels either side). BIO, the ground: rock (bare and broken), vent (hot springs: chimneys, and a hiss
 // that fills the ear), silt (soft and lumpy: a knock raises a cloud no ping goes through), basalt (columns standing
@@ -545,8 +545,8 @@ function sdThing(c, x, y) {
       const t = Math.max(-c.L / 2, Math.min(cableEnd(c), dy));
       return Math.hypot(dx, dy - t) - 0.32;
     }
-    case 'drip': {   // a cone from the rock above, point down; come down, a broken stub
-      const L = c.brk ? 1.9 : 3.8, t = Math.max(0, Math.min(1, (ly + L / 2) / L)), hw = c.brk ? 0.35 + 0.4 * (1 - t) : 0.08 + 0.72 * (1 - t) ** 1.3;
+    case 'drip': {   // a cone from the rock above, point down; come down, a broken stub. (ln: its length, of a lone one's)
+      const s = c.ln || 1, L = (c.brk ? 1.9 : 3.8) * s, t = Math.max(0, Math.min(1, (ly + L / 2) / L)), hw = (c.brk ? 0.35 + 0.4 * (1 - t) : 0.08 + 0.72 * (1 - t) ** 1.3) * Math.sqrt(s);
       return Math.max(Math.abs(lx) - hw, Math.abs(ly) - L / 2) * 0.8;
     }
     case 'stone': return Math.hypot(lx, ly) - (c.r + 0.12 * Math.sin(5 * Math.atan2(ly, lx) + c.ph));
@@ -755,6 +755,7 @@ function tgrad(x, y) { const h = 0.15; return [(terrain(x + h, y) - terrain(x - 
 // The first is always a weight, early (35 to 150 m) and close by the way, where nothing that hears is about yet
 // (the thing comes at 300 m): to touch, and see it fall, and hear where it lands, with nothing to pay for it
 function placeLoose() {
+  roofG = null;
   const y0 = 130, y1 = SRC_Y - 30, V = ['stone', 'drip', 'cable'], o = (crng() * 3) | 0;
   let n = 0;
   W1 = null;
@@ -766,6 +767,7 @@ function placeLoose() {
   }
   for (let k = 0; n < LOOSE.n && k < 12; k++) if (looseAt(V[(o + k) % 3], y0, y1)) n++;   // a stretch with no room for one: anywhere else
   if (SITE === 'abyss') hangingWood();
+  if (SITE === 'rooms') stalactiteRoof();
 }
 // THE HANGING WOOD, in the open abyss only: low in the void, where the way crosses it, lines hang from the dome, up to
 // WOOD.n of them, WOOD.gap m or more apart, each with its weight somewhere in that stretch (WOOD.f0 to WOOD.f1 of the
@@ -791,6 +793,41 @@ function hangingWood() {
     c.L = yw - top + 1; c.r = c.L / 2 + 1; c.solid = false; c.loose = 'cable'; c.st = 'set';
     c.w = mkThing('weight', x, c.y + c.L / 2 - 0.8, 0); c.w.cab = c; c.w.loose = 'weight'; c.w.st = 'hang';
     things.push(c, c.w); xs.push(x);
+  }
+}
+// THE STALACTITE ROOF, in the great chambers only: one chamber (the deepest with the room for it) has its roof hung
+// with stalactites, grown when the cave was dry: up to ROOF.n of them, their roots ROOF.gap m or more apart, most short, a
+// few long (ROOF.s0 to ROOF.s1 of a lone one's length). The way goes through the middle of the room, well under them,
+// so a craft touches one only by going up to the roof. Each is a loose one like any other: touched, it breaks off,
+// falls to the floor of the room, and lands as loud as a ping. Named once, the lot of them (roofG: where they are,
+// and when a ping first came back off one), not each one
+let roofG = null;
+const ROOF = { n: 28, min: 14, gap: 0.4, w: 0.92, s0: 0.5, s1: 1.4, fall: 10, clr: 3.6 };
+function stalactiteRoof() {
+  for (const m of RMS.slice().sort((p, q) => q.y - p.y)) {
+    const got = [];
+    for (let k = 0; k < 1500 && got.length < ROOF.n; k++) {
+      const x = m.x + (crng() * 2 - 1) * m.a * ROOF.w, s = ROOF.s0 + (ROOF.s1 - ROOF.s0) * crng() ** 1.8, L = 3.8 * s;
+      if (got.some(c => Math.abs(c.x - x) < 0.8 * (Math.sqrt(c.ln) + Math.sqrt(s)) + ROOF.gap)) continue;   // (their roots apart)
+      let top = m.y;
+      while (top > m.y - m.b * 1.6 && terrain(x, top) > 0) top -= 0.25;
+      if (terrain(x, top) > 0) continue;
+      const [gx, gy] = tgrad(x, top + 0.1);
+      if (gy < 0.6 * Math.hypot(gx, gy)) continue;   // a roof over it (facing down, near enough), not a wall beside it
+      let ok = true;   // the roof rough about its root; under that, open water down to below its point, and the way well clear
+      for (let q = top + 0.5; q < top + L + 1 && ok; q += 0.4) if (terrain(x, q) < 0.2 || core(x, q) < ROOF.clr || (q > top + 0.45 * L && (terrain(x - 1, q) < 0.3 || terrain(x + 1, q) < 0.3))) ok = false;
+      const y = top - 0.3 + L / 2, fl = floorBelow(x, top + L, 140);
+      if (!ok || fl == null || fl - top < ROOF.fall || CAV.some(q => Math.hypot(q.x - x, q.y - y) < 26) || y > SRC_Y - 20) continue;
+      if (things.some(o => !o.L && Math.hypot(o.x - x, o.y - y) < o.r + 3) || SEC.some(q => q.shape && x > q.x0 - 3 && x < q.x1 + 3 && y > q.y0 - 3 && y < q.y1 + 3)) continue;
+      const c = mkThing('drip', x, y, 0);   // its root a little into the rock
+      c.ln = s; c.r = 2.4 * Math.max(0.6, s); c.loose = 'drip'; c.st = 'set'; c.roof = true;
+      got.push(c);
+    }
+    if (got.length >= ROOF.min) {
+      things.push(...got);
+      roofG = { lab: -99, bb: [Math.min(...got.map(c => c.x)) - 1, Math.min(...got.map(c => c.y - 1.9 * c.ln)), Math.max(...got.map(c => c.x)) + 1, Math.max(...got.map(c => c.y + 1.9 * c.ln))] };
+      return;
+    }
   }
 }
 let W1 = null;   // the first weight's floor: where it will land (nothing that hears is set down near it, see setupGuard)
@@ -908,7 +945,7 @@ function looseStep() {
         if (rollStep(c, dt) || S.t - c.t0 > 14) rest = [c.x, c.y + c.r];
         else if (c.hit > 0.6 && S.t >= (c.kT || 0) && dd < 120) { c.kT = S.t + 0.3; sfx.knock(dd); }   // knocking its way down: only heard
       } else {
-        const hb = c.loose === 'drip' ? 1.9 : 0.8;
+        const hb = c.loose === 'drip' ? 1.9 * (c.ln || 1) : 0.8;
         c.vy = Math.min(LOOSE.vmax, (c.vy || 0) + LOOSE.g * dt); c.y += c.vy * dt;
         if (terrain(c.x, c.y + hb) < 0) { for (let k = 0; k < 40 && terrain(c.x, c.y + hb) < 0; k++) c.y -= 0.1; rest = [c.x, c.y + hb]; }
       }
@@ -923,7 +960,7 @@ function looseStep() {
 // come to rest: solid again where it lies (the stalactite broken, on its side), and the sound
 function land(c, x, y) {
   c.st = 'down'; c.solid = true; c.vx = c.vy = 0; c.sf = null; c.cov = 0;
-  if (c.loose === 'drip') { c.brk = true; turn(c, (Math.random() < 0.5 ? -1 : 1) * (1.1 + Math.random() * 0.3)); c.y = y - 0.6; }
+  if (c.loose === 'drip') { c.brk = true; turn(c, (Math.random() < 0.5 ? -1 : 1) * (1.1 + Math.random() * 0.3)); c.y = y - 0.6 * Math.sqrt(c.ln || 1); }
   bang(x, y, c);
 }
 // as loud as a ping, from where it came to rest: heard by the thing (law 1), drawn as a sound's rings, in the ear
@@ -1060,6 +1097,7 @@ function hitThing(c, pts, ox, oy) {
   c.seen = S.t;
   if (c.kind === 'ghost') { if (!c.self && !c.gone) c.gone = S.t + 0.7; return; }
   if (c.id || c.kind === 'sos') return;   // (the buoy is not scanned: it is picked up)
+  if (c.roof) { c.nm = true; if (roofG.lab < 0) roofG.lab = S.t; return; }   // (named with the rest of the roof)
   if (c.loose) { if (!c.nm) { c.nm = true; c.lab = S.t; } return; }   // a loose one is not a contact: its name, at the first return, and no number
   if (KNOWN.has(c.kind)) { identify(c); return; }   // a kind known before (this dive or any): known at the first return
   const F = surf(c);
@@ -3073,7 +3111,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b79';
+const BUILD = 'b80';
 // a newer page than this one is up: go to it, between dives only (a phone keeps the old page a while, and an open tab
 // keeps it for good). Asked at load, on coming back to the tab, and back at the title after a dive
 function freshen() {
@@ -3326,6 +3364,7 @@ function marks(X, Y, k, ppm) {
     if (x < -80 || y < -80 || x > SW + 80 || y > SH + 80) continue;
     const since = S.t - c.seen, lab = S.t - c.lab;
     if (c.kind === 'sos') continue;   // the buoy: no corners, no track; what it is, its call says
+    if (c.roof) { if (c.nm) { g.fillStyle = `rgba(${INK},0.22)`; g.fillRect(x - 1.5 * k, y - 1.5 * k, 3 * k, 3 * k); } continue; }   // (see the roof, below)
     if ((c.id || c.nm) && lab > 3.5) { if (!c.seg && !c.mob) { g.fillStyle = `rgba(${INK},0.22)`; g.fillRect(x - 1.5 * k, y - 1.5 * k, 3 * k, 3 * k); } continue; }
     let a = c.id || c.nm ? 1 - lab / 3.5 : since < 2 ? 1 - since / 2 : 0;
     if (a <= 0) continue;
@@ -3355,6 +3394,19 @@ function marks(X, Y, k, ppm) {
       g.fillStyle = `rgba(${INK},${a * 0.3})`; g.fillRect(px, py, L, 2 * k); g.fillRect(px + L - k, py - 2 * k, k, 6 * k);   // the track, and its end: known
       g.fillStyle = `rgba(${INK},${a * 0.85})`; g.fillRect(px, py, L * f, 2 * k);
     }
+  }
+  // the stalactite roof: corners about the lot of them, and their name, at the first return off one
+  if (roofG && S.t - roofG.lab < 3.5) {
+    const a = 1 - (S.t - roofG.lab) / 3.5, b = roofG.bb, x0 = X(b[0]) - 4 * k, y0 = Y(b[1]) - 4 * k, x1 = X(b[2]) + 4 * k, y1 = Y(b[3]) + 4 * k, e = Math.min(14 * k, (x1 - x0) * 0.3, (y1 - y0) * 0.3);
+    g.strokeStyle = `rgba(${INK},${a * 0.8})`; g.beginPath();
+    for (const [cx, cy, sx, sy] of [[x0, y0, 1, 1], [x1, y0, -1, 1], [x1, y1, -1, -1], [x0, y1, 1, -1]]) { g.moveTo(cx, cy + sy * e); g.lineTo(cx, cy); g.lineTo(cx + sx * e, cy); }
+    g.stroke();
+    g.fillStyle = `rgba(${INK},${a * 0.85})`; g.font = `${Math.round(13 * k)}px ${KOR}`; g.textAlign = 'left'; g.textBaseline = 'bottom';
+    const txt = say('종유석 무리', 'stalactites'), tw = g.measureText(txt).width;
+    let lx = Math.max(40 * k, Math.min(x0, SW - 52 * k - tw)), ly = Math.max(112 * k, Math.min(SH - 170 * k, y0 - 4 * k));
+    if (lx + tw > tagX && ly > tagY - 14 * k && ly - 15 * k < tagY + 14 * k) ly = tagY - 16 * k;
+    for (let q = 0; q < 6; q++) { const o = put.find(r => lx < r[0] + r[2] + 6 * k && r[0] < lx + tw + 6 * k && ly > r[1] - 15 * k && ly - 15 * k < r[1]); if (!o) break; ly = o[1] - 16 * k; }
+    put.push([lx, ly, tw]); g.fillText(txt, lx, ly);
   }
   // the secrets, the same way: corners on the face a ping has just lit, and how much of it is lit so far; found, its
   // corners and its name there (out of sight then: said over the craft instead)
