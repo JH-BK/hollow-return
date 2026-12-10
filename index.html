@@ -771,7 +771,7 @@ function placeLoose() {
   if (SITE === 'rooms') stalactiteRoof();
   if (SITE === 'slope') scree();
 }
-// a lot of small loose ones lying together (the stalactite roof, the scree) are named once, as a lot, not each one:
+// a lot of small loose ones lying together (the hanging wood, the stalactite roof, the scree) are named once, as a lot, not each one:
 // GRP, each lot's name, where they lie (bb), and when a ping first came back off one of them (lab)
 let GRP = [];
 const group = (got, nm, half) => { const G = { nm, lab: -99, bb: [Math.min(...got.map(c => c.x - c.r)), Math.min(...got.map(c => c.y - half(c))), Math.max(...got.map(c => c.x + c.r)), Math.max(...got.map(c => c.y + half(c)))] }; for (const c of got) c.grp = G; GRP.push(G); };
@@ -784,7 +784,7 @@ const group = (got, nm, half) => { const G = { nm, lab: -99, bb: [Math.min(...go
 const WOOD = { n: 12, f0: 0.55, f1: 0.85, gap: 4.5, span: 28, clr: 4.2 };
 function hangingWood() {
   if (!VO) return;
-  const ya = VO.y0 + (VO.y1 - VO.y0) * WOOD.f0, yb = VO.y0 + (VO.y1 - VO.y0) * WOOD.f1, xs = [];
+  const ya = VO.y0 + (VO.y1 - VO.y0) * WOOD.f0, yb = VO.y0 + (VO.y1 - VO.y0) * WOOD.f1, xs = [], ws = [];
   for (let k = 0; k < 800 && xs.length < WOOD.n; k++) {
     const yw = ya + crng() * (yb - ya), x = axis(yw) + (crng() * 2 - 1) * WOOD.span;   // about the way, at its depth
     if (xs.some(q => Math.abs(q - x) < WOOD.gap) || terrain(x, yw) < 3) continue;
@@ -798,8 +798,9 @@ function hangingWood() {
     const c = mkThing('cable', x, (top + yw) / 2, 0);
     c.L = yw - top + 1; c.r = c.L / 2 + 1; c.solid = false; c.loose = 'cable'; c.st = 'set';
     c.w = mkThing('weight', x, c.y + c.L / 2 - 0.8, 0); c.w.cab = c; c.w.loose = 'weight'; c.w.st = 'hang';
-    things.push(c, c.w); xs.push(x);
+    things.push(c, c.w); xs.push(x); ws.push(c.w);
   }
+  if (ws.length) group(ws, ['줄 숲', 'hanging lines'], () => 0.8);   // (named once, by their weights: see GRP)
 }
 // THE STALACTITE ROOF, in the great chambers only: one chamber (the deepest with the room for it) has its roof hung
 // with stalactites, grown when the cave was dry: up to ROOF.n of them, their roots ROOF.gap m or more apart, most short, a
@@ -3159,7 +3160,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b81';
+const BUILD = 'b82';
 // a newer page than this one is up: go to it, between dives only (a phone keeps the old page a while, and an open tab
 // keeps it for good). Asked at load, on coming back to the tab, and back at the title after a dive
 function freshen() {
