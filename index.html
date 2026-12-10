@@ -4,6 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <title>Hollow Return</title>
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="JH-BK Games">
+<meta property="og:title" content="Hollow Return (작업 중)">
+<meta property="og:description" content="소나 핑 하나로 깜깜한 해구를 내려가 상자를 건져 오는 잠수 게임. 핑을 하면 길이 보이지만, 그 소리를 듣는 것도 있습니다.">
+<meta property="og:url" content="https://jh-bk.github.io/hollow-return/">
+<meta property="og:image" content="https://jh-bk.github.io/posters/og-hollow-return.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<script data-goatcounter="https://jh-bk.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Nanum+Gothic+Coding:wght@400;700&family=VT323&display=swap" rel="stylesheet">
 <style>
@@ -1949,17 +1959,18 @@ function callAt(x, y, delay) {
 //           answers, nearer, and the thing goes off to it
 //   pass:   keep still long enough, deep enough, before the box, and something very large goes by; ping it as it goes
 // and two more in the trench wall:
-//   eye:    an almond hollow in the wall, some 20 m tall, with a round stone in it that rolls up or down after the
-//           craft. Pinged, it shuts and opens again. Scanned (see secSurf), it is found
+//   eye:    a hollow in the wall, and in it two points that a ping lights as nothing else: eyes, that keep to the
+//           craft's depth while they show. Lit three times, it is found
 //   breath: a tunnel mouth in the wall. Held still near it for BREATH.wait s, the water starts to go in and out of it,
 //           drawing the craft in and pushing it off; pinged while it breathes, it is found
 // and two more off it:
 //   brine:  a hall off the trench, its lower part brine: a ping takes its level top for a floor. Found by going under
 //   shell:  a spiral shell the size of a hall in the wall, the trench cut through it. Found as the ribs are
 // Held still within 70 m of a hidden one (the slit, the crack, the room), the listening ring shows a faint something
-// from there, and a thin whistle comes from that side. The ribs, the wall, the eye and the spiral are found as a thing is known:
-// once pings have lit IDK of their face (see secSurf). Found, a secret that has a place shows it there: its corners
-// and 'found · its name', as a thing's are shown (see marks); one that has none says so over the craft
+// from there, and a thin whistle comes from that side. The ribs, the wall and the spiral are found as a thing is known:
+// once pings have lit IDK of their face (see secSurf); the eye, once its eyes are lit EYE.need times. Found, a secret
+// that has a place shows it there: its corners and 'found · its name', as a thing's are shown (see marks); one that
+// has none says so over the craft
 const SK = tr({ ribs: ['갈비뼈', 'ribs'], wall: ['곧은 벽', 'straight wall'], hollow: ['빈 공동', 'hollow'], under: ['바닥 밑', 'beneath the floor'], ear: ['대답', 'an answer'], pass: ['지나가는 것', 'something passing'], self: ['겹친 나', 'my double'],
   eye: ['눈', 'the eye'], breath: ['숨', 'the breath'], brine: ['짠물 웅덩이', 'brine pool'], shell: ['나선 화석', 'spiral fossil'] });
 const PLACES = ['ribs', 'wall', 'hollow', 'under', 'eye', 'breath', 'brine', 'shell'];
@@ -2145,26 +2156,39 @@ function wallFace(y, sd) {
   const mx = axis(y) + sd * halfW(y, sd);
   return { mx, deep: [6, 10, 16, 22].every(u => terrain(mx + sd * u, y) < -2) && [-6, 6].every(v => terrain(mx + sd * 6, y + v) < -1.5) };
 }
-// the eye: a lens cut into the wall (two circles' overlap, long up and down, EYE.L m), and a round stone in it, the
-// pupil, that rolls up or down after the craft (EYE.k of how far above or below it is, at EYE.v m/s, never past the
-// lids). Lit by a ping it shuts, its lids coming together at the wall's face (a seam), and a while later opens again:
-// a ping soon after finds it shut, one after that open, the pupil moved
-const EYE = { L: 10, L1: 12, W: 4, cu: 3, pr: 2.8, pu: 2.9, k: 0.35, v: 2.5, close: 0.25, shut: 1.3, open: 0.4 };   // (shut: a ping as soon as
-                     // the craft can make another, finds it shut; the one after that, open again)
+// the eye: in the wall a hollow, half an oval (EYE.H m up and down at its mouth, EYE.D m in), and in it two points side
+// by side that give back a ping as nothing else does: eyes. Lit, they show for EYE.show s, keeping to the craft's depth
+// as it goes up or down (as far as the hollow lets them) and blinking once; nearer than EYE.shy m they are gone in, and
+// give back nothing. Lit EYE.need times, it is found
+const EYE = { H: 11, D: 9, u0: 2.6, gap: 2.6, v: 3, shy: 6, show: 2.6, need: 3 };
 function eyeAt(y, sd, r) {
-  const { mx, deep } = wallFace(y, sd), E = EYE, L = E.L + r() * (E.L1 - E.L), W = E.W, cu = E.cu;   // half length, half width
+  const { mx, deep } = wallFace(y, sd), E = EYE, H = E.H + r() * 2, D = E.D;
   if (!deep || terrain(mx - sd * 3, y) < 2) return null;
-  for (const f of [-1, -0.5, 0.5, 1]) if (terrain(mx + sd * (cu + W + 2), y + f * L) > -1.5 || terrain(mx - sd * 3, y + f * L * 0.8) < 1) return null;   // rock behind all of it, water in front
-  const ux = cu + W + 3;
-  const s = { k: 'eye', hx: mx, hy: y, sy: y - L, ey: y + L, pc: 0, py: 0, bk: -99, x0: Math.min(mx, mx + sd * ux) - 3, x1: Math.max(mx, mx + sd * ux) + 3, y0: y - L - 3, y1: y + L + 3 };
-  const lens = (u, v, c, w) => { const R = (L * L + w * w) / (2 * w); return Math.max(Math.hypot(u - c - (R - w), v), Math.hypot(u - c + (R - w), v)) - R; };
-  s.shut = () => { const t = S.t - s.bk; return t < 0 ? 0 : t < E.close ? t / E.close : t < E.close + E.shut ? 1 : t < E.close + E.shut + E.open ? 1 - (t - E.close - E.shut) / E.open : 0; };
-  s.shape = (x, yy, o) => {
-    const u = sd * (x - mx), v = yy - y, c = s.shut();
-    o = Math.max(o, -lens(u, v, lerp(cu, 0.35, c), lerp(W, 0.3, c)));   // (shutting: the lids come together at the face)
-    return c > 0.5 ? o : Math.min(o, Math.hypot(u - E.pu, v - s.py) - E.pr);   // the pupil, up to the face (under the lids once they meet)
+  for (const f of [-1, -0.5, 0, 0.5, 1]) if (terrain(mx + sd * (D * Math.sqrt(1 - f * f * 0.9) + 3), y + f * H * 0.95) > -1.5 || terrain(mx - sd * 3, y + f * H * 0.8) < 1) return null;   // rock round all of it, water in front
+  const s = { k: 'eye', hx: mx, hy: y, sy: y - H, ey: y + H, gy: 0, lt: -99, lit: 0, x0: Math.min(mx, mx + sd * (D + 3)) - 3, x1: Math.max(mx, mx + sd * (D + 3)) + 3, y0: y - H - 3, y1: y + H + 3 };
+  s.shape = (x, yy, o) => { const u = sd * (x - mx), v = yy - y, q = Math.hypot(Math.max(0, u) / D, v / H); return Math.max(o, (1 - q) * Math.min(D, H) * 0.9 + 0.4 * N(x * 0.35 + 7.7, yy * 0.35 + 1.3)); };
+  const pts = () => [E.u0, E.u0 + E.gap].map(u => [mx + sd * u, y + s.gy]);
+  s.step = dt => { const lim = H * 0.62 - 2, to = Math.max(-lim, Math.min(lim, sub.y - y)); s.gy += Math.max(-E.v * dt, Math.min(E.v * dt, to - s.gy)); };
+  s.ping = (d, n) => {   // reached by the ping, nothing in between: lit (and heard as any secret's face is, see secLit)
+    const P = pts(), dd = Math.hypot(P[0][0] - sub.x, P[0][1] - sub.y);
+    if (dd < E.shy || dd > C.range) return;
+    for (const [ex, ey] of P) {
+      const i = Math.round(Math.atan2(ey - sub.y, ex - sub.x) / TAU * n), r2 = Math.hypot(ex - sub.x, ey - sub.y);
+      for (const j of [i - 1, i, i + 1]) { const dj = d[((j % n) + n) % n]; if (dj >= 0 && dj < r2 - 0.6) return; }
+    }
+    s.lt = S.t + dd / C.ps;
+    if (s.got || s.ft) return;
+    if (++s.lit >= E.need) s.ft = S.t + 0.9; else sfx.blip();
   };
-  s.step = dt => { const to = Math.max(-(L - E.pr - 2.5), Math.min(L - E.pr - 2.5, (sub.y - y) * E.k)); s.py += Math.max(-E.v * dt, Math.min(E.v * dt, to - s.py)); };
+  s.glow = (gp, X, Y, dot, GL) => {   // drawn where they are now, not where the ping found them: they follow
+    const t = S.t - s.lt;
+    if (t < 0 || t > E.show || (t > 1.1 && t < 1.28) || Math.hypot(mx + sd * E.u0 - sub.x, y + s.gy - sub.y) < E.shy) return;
+    const b = Math.min(1, 1.6 * (1 - t / E.show)), l = Math.min(GL - 1, (b * GL) | 0), sz = dot * 1.5;
+    for (const [ex, ey] of pts()) for (let q = 0; q < 9; q++) {
+      const a = q * 2.4, rq = 0.42 * Math.sqrt(q / 9);
+      (gp[l] || (gp[l] = new Path2D())).rect(X(ex + Math.cos(a) * rq) - sz / 2, Y(ey + Math.sin(a) * rq * 0.8) - sz / 2, sz, sz);
+    }
+  };
   return s;
 }
 // the brine: off the trench, through a wide way in, a hall whose lower part holds water heavier than the sea's, that
@@ -2438,16 +2462,6 @@ function secLit(s, d, n, rr) {
   s.seen = S.t; s.cov = F.seen.size / F.keys.size;
   if (s.cov >= IDK) s.ft = S.t + 0.9; else sfx.blip();
 }
-// a ping that reaches the eye open shuts it, just after it has gone by
-function eyeLit(s, d, n) {
-  const dd = Math.hypot(s.hx - sub.x, s.hy - sub.y);
-  if (dd > C.range + 6) return;
-  for (let i = 0; i < n; i++) {
-    if (!(d[i] > 0)) continue;
-    const a = i / n * TAU, x = sub.x + Math.cos(a) * d[i], y = sub.y + Math.sin(a) * d[i];
-    if (x > s.x0 && x < s.x1 && y > s.sy && y < s.ey) { s.bk = S.t + dd / C.ps + 0.2; return; }
-  }
-}
 function secStep() {
   S.inEcho = SEC.some(s => s.k === 'hollow' && s.inside(sub.x, sub.y, 0));
   const U = SEC.find(s => s.k === 'under'), was = S.seal;
@@ -2629,7 +2643,7 @@ function reset(sd, at, force) {
   setupMission();
   placeLoose();
   setupGuard();
-  for (const s of SEC) if (s.k === 'ribs' || s.k === 'wall' || s.k === 'eye' || s.k === 'shell') secSurf(s);   // (worked out here, not in the middle of a dive)
+  for (const s of SEC) if (s.k === 'ribs' || s.k === 'wall' || s.k === 'shell') secSurf(s);   // (worked out here, not in the middle of a dive)
   if (at && at.b) for (const [x, y] of at.b) beasts.push(newBeast(x, y));
 }
 
@@ -3128,8 +3142,8 @@ function pingOut(d, n, rr, free, late) {
   }
   for (const s of SEC) {
     if (s.k === 'ear' && s.st === 1 && !free && s.inside(sub.x, sub.y, 0)) { s.n++; s.lp = S.t; }
-    if (s.k === 'ribs' || s.k === 'wall' || s.k === 'eye' || s.k === 'shell') secLit(s, d, n, rr);   // lit enough of it, it is found (see secSurf)
-    if (s.k === 'eye' && !s.shut()) eyeLit(s, d, n);
+    if (s.k === 'ribs' || s.k === 'wall' || s.k === 'shell') secLit(s, d, n, rr);   // lit enough of it, it is found (see secSurf)
+    if (s.k === 'eye') s.ping(d, n);
   }
   if (EV.cur && S.flow > 0.2) {   // what drifts in the running water shows which way it runs
     const cu = EV.cur;
@@ -3359,7 +3373,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b87';
+const BUILD = 'b88';
 // a newer page than this one is up: go to it, between dives only (a phone keeps the old page a while, and an open tab
 // keeps it for good). Asked at load, on coming back to the tab, and back at the title after a dive
 function freshen() {
@@ -3370,7 +3384,10 @@ function freshen() {
   }).catch(() => {});
 }
 const report = m => { if (errBox.textContent) return; errBox.textContent = say('오류', 'error') + ' (' + BUILD + ')\n' + m; errBox.style.display = 'block'; };
-addEventListener('error', e => report(e.message));
+addEventListener('error', e => {   // (only this page's own: not the visit counter's, nor any other script from elsewhere)
+  if (!e.filename || e.filename.split(/[?#]/)[0] !== location.href.split(/[?#]/)[0]) return;
+  report(e.message);
+});
 const scn = document.createElement('canvas'), g = scn.getContext('2d');
 let SW = 2, SH = 2, GLW = 2, GLH = 2;
 let INK = '255,255,255';
@@ -3535,6 +3552,7 @@ function draw() {
     const l = Math.min(GLV - 1, (b * GLV) | 0);
     (gp[l] || (gp[l] = new Path2D())).rect(px - s / 2 + (Math.random() - 0.5) * j, py - s / 2 + (Math.random() - 0.5) * j, s, s);
   }
+  if (!lost) for (const s of SEC) if (s.glow) s.glow(gp, X, Y, dot, GLV);
   for (let l = 0; l < GLV; l++) if (gp[l]) { g.fillStyle = `rgba(${INK},${(l + 0.5) / GLV})`; g.fill(gp[l]); }
   if (!lost) marks(X, Y, k, ppm);
   for (const e of touches) { const b = Math.exp(-(S.t - e.t) / 0.5); g.fillStyle = `rgba(${INK},${b})`; g.fillRect(X(e.x) - dot / 2, Y(e.y) - dot / 2, dot, dot); }
