@@ -1625,6 +1625,10 @@ function towStep(dt) {
   }
 }
 // what this dive turned out to be, by name; a name never met before is marked once
+// and the plain ones, which are no find: by name only where the place is shown (see counter)
+const PN = tr({ shaft: ['곧은 해구', 'straight trench'], rock: ['맨 바위', 'bare rock'] });
+// where the craft is now: the place (or its variant), the ground, and the stretch, if it is in one (hush, echo)
+const here = () => [VAR !== 'plain' ? CN[VAR] : SITE === 'shaft' ? PN.shaft : CN[SITE], BIO === 'rock' ? PN.rock : CN[BIO], ...['hush', 'echo'].filter(z => inZone(z, sub.y)).map(z => CN[z])];
 const CN = tr({ fork: ['갈래 해구', 'forked trench'], rooms: ['큰 방', 'great chambers'], slope: ['비탈 갱도', 'sloping shaft'], abyss: ['열린 심연', 'open abyss'],
   canyon: ['좁은 협곡', 'narrow canyon'], maze: ['동굴 미로', 'cave maze'], vent: ['열수 지대', 'vent field'], silt: ['퇴적층', 'silt beds'], basalt: ['주상 절리', 'basalt columns'], bone: ['뼈 무덤', 'boneyard'],
   keen: ['귀 밝은 것', 'the keen-eared one'], still: ['숨죽인 것', 'the still one'], guard: ['지키는 것', 'the warden'], mimic: ['흉내 내는 것', 'the mimic'],
@@ -2446,7 +2450,7 @@ function reset(sd, at, force) {
   cam.x = sub.x; cam.y = sub.y;
   pings = []; becho = []; touches = []; beasts = []; pend = []; mimics = []; rings = []; S.lisT = 0;
   things = []; nearC = []; giants = []; fauna = []; faunaAt = 60 + Math.random() * 20; nextC = 80; giantAt = 40 + Math.random() * 20; ids = 0; crng = rng(seed + 7); log = []; B = null; clouds = [];
-  S.met = new Set(); S.newC = null; S.flow = 0;
+  S.met = new Set(); S.newC = null; S.flow = 0; S.inT = 0;
   S.path = [[sub.x, sub.y]]; S.gi = -1; S.wall = new Map();
   S.lis = 0; S.still = 0; S.hum = null; S.hiss = false; ear.fill(0); for (const r of hist) r.fill(0); earQ = []; EARL.clear();
   S.dread = 0; S.phase = 0; S.g1 = false; S.glitch = 0; S.oddT = 0; S.pn = 0; S.quake = null; S.hbT = 0;
@@ -3054,7 +3058,7 @@ function update(dt) {
     stepGhosts(dt);
     clouds = clouds.filter(c => S.t - c.t < 10);
     S.maxD = Math.max(S.maxD, sub.y);
-    if (sub.y > (VO ? VO.y0 + 12 : 60)) { if (SITE !== 'shaft') S.met.add(SITE); if (VAR !== 'plain') S.met.add(VAR); if (BIO !== 'rock') S.met.add(BIO); }
+    if (sub.y > (VO ? VO.y0 + 12 : 60)) { if (!S.inT) S.inT = S.t; if (SITE !== 'shaft') S.met.add(SITE); if (VAR !== 'plain') S.met.add(VAR); if (BIO !== 'rock') S.met.add(BIO); }
     if (BTK !== 'normal' && beasts.some(b => !b.dorm && Math.hypot(b.seg[0].x - sub.x, b.seg[0].y - sub.y) < 60)) S.met.add(BTK);
     // being hunted: a heartbeat under everything, quicker as it comes near
     if (S.got && S.t >= S.hbT) { S.hbT = S.t + 1.3 - 0.6 * S.intf; sfx.beat(0.5 + 0.5 * S.intf); }
@@ -3160,7 +3164,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b82';
+const BUILD = 'b83';
 // a newer page than this one is up: go to it, between dives only (a phone keeps the old page a while, and an open tab
 // keeps it for good). Asked at load, on coming back to the tab, and back at the title after a dive
 function freshen() {
@@ -3526,9 +3530,15 @@ function listenRing(k) {
 function counter(k) {
   if (S.stage === 'standby') return;
   g.fillStyle = `rgba(${INK},0.55)`; g.font = `${Math.round(15 * k)}px ${KOR}`; g.textAlign = 'left'; g.textBaseline = 'top';
-  g.fillText(say('접촉 ', 'contact ') + pad2(ids) + (EV.sos && EV.sos.got ? ' · ' + say('부표', 'buoy') : ''), 42 * k, 40 * k);
-  const ma = S.stage === 'play' && !S.got ? 0.35 * Math.min(1, Math.max(0, (S.t - S.tp - introEnd() + 0.6) / 0.6)) : 0;
-  if (ma > 0) { g.fillStyle = `rgba(${INK},${ma})`; g.fillText(missionLine(), 42 * k, 62 * k); }
+  g.fillText(say('잠수 ', 'dive ') + pad2(S.dive) + (EV.sos && EV.sos.got ? ' · ' + say('부표', 'buoy') : ''), 42 * k, 40 * k);
+  const ha = S.stage === 'play' && S.inT ? 0.35 * Math.min(1, (S.t - S.inT) / 1.2) : 0;   // where it is, once it is in it (below the way in, which is the same every dive)
+  if (ha > 0) {   // (a line too long for the screen goes on under, clear of the pause button)
+    g.fillStyle = `rgba(${INK},${ha})`;
+    const mw = SW - 112 * k;
+    let ln = '', y = 62 * k;
+    for (const p of here()) { const t = ln ? ln + ' · ' + p : p; if (ln && g.measureText(t).width > mw) { g.fillText(ln, 42 * k, y); y += 22 * k; ln = p; } else ln = t; }
+    g.fillText(ln, 42 * k, y);
+  }
 }
 // the craft as it is taken: the plain mark, going faint
 function takenCraft(k) {
@@ -3776,7 +3786,6 @@ function intro(W, H, k) {
   const y = Math.max(90 * k, S.sy - 150 * k);
   g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillStyle = `rgba(${INK},${a * 0.95})`; g.font = `700 ${Math.round(28 * k)}px ${KOR}`; g.fillText(say('잠수 ', 'DIVE ') + pad2(S.dive), W / 2, y);
-  g.fillStyle = `rgba(${INK},${a * 0.7})`; g.font = `${Math.round(16 * k)}px ${KOR}`; g.fillText(missionLine(), W / 2, y + 36 * k);
 }
 // letters set apart, centred on x
 function spaced(txt, x, y, sp) {
