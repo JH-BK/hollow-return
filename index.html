@@ -79,7 +79,7 @@ let N = mkNoise(1), seed = 1;
 let SITE = 'shaft', VAR = 'plain', BIO = 'rock', MIS = 'get', FK = 0, EV = { cur: null, rock: null, sos: null };
 // this dive's secrets (see the secrets section): what each one cuts out of the rock is opened here, inside its box
 // (skipSec: the one left out, to see what the rock would be without it; see secSurf)
-let SEC = [], skipSec = null, BRN = null;   // (BRN: this dive's brine, if it has one: see sea)
+let SEC = [], skipSec = null, BRN = null, SELF = false;   // (BRN: this dive's brine, if it has one: see sea)
 // ZN, a stretch of the way whose walls are unlike the rest, any place, now and then: hush (they swallow a ping: only
 // what is right beside the craft comes back) or echo (a ping comes back twice, the second time turned, from where
 // there is nothing: walls where there are none, never twice in the same place)
@@ -699,6 +699,7 @@ function placeThing(kind, y0, spread = 30, prev = null, tb = null) {
       const [px, py, pr, tx, ty] = tubeAt(tb, y0 + (crng() - 0.5) * spread), off = K.r + 3.6 + crng() * (pr + 12);
       x = px - ty * side * off; y = py + tx * side * off;
     } else { y = y0 + (crng() - 0.5) * spread; x = axis(y) + side * (K.r + 3.6 + crng() * (halfW(y, side) + 16)); }
+    if (y < 80) continue;   // (nothing to find before 80 m)
     if (kind === 'cable') { if (!hang(x, y)) continue; return true; }
     if (kind === 'claw') { if (!scratch(x, y, side)) continue; return true; }
     if (terrain(x, y) < K.r * 0.5) continue;
@@ -1751,7 +1752,7 @@ function phaseStep() {
   if (S.phase === 1 && S.t >= S.oddT) {
     S.oddT = S.t + (7 + Math.random() * 9) * Math.max(0.45, 1.25 - S.dread);
     const r = Math.random();
-    if (r < 0.3) spawnGhost(); else tear(0.8);
+    if (r < 0.3 && SELF) spawnGhost(); else tear(0.8);   // (the one like us only in some dives: see ODD)
   }
   // what is left of an earlier dive still pings, with our ping; it carries, and it draws the thing a little
   for (const c of things) if (c.prev != null && S.t >= c.pT) {
@@ -1948,8 +1949,8 @@ function callAt(x, y, delay) {
 //           answers, nearer, and the thing goes off to it
 //   pass:   keep still long enough, deep enough, before the box, and something very large goes by; ping it as it goes
 // and two more in the trench wall:
-//   eye:    an almond hollow in the wall with a round stone in it, turned toward the craft. Scanned (see secSurf), it
-//           is found, and a moment later it is shut: a seam in the rock is all that is left
+//   eye:    an almond hollow in the wall, some 20 m tall, with a round stone in it that rolls up or down after the
+//           craft. Pinged, it shuts and opens again. Scanned (see secSurf), it is found
 //   breath: a tunnel mouth in the wall. Held still near it for BREATH.wait s, the water starts to go in and out of it,
 //           drawing the craft in and pushing it off; pinged while it breathes, it is found
 // and two more off it:
@@ -1962,8 +1963,15 @@ function callAt(x, y, delay) {
 const SK = tr({ ribs: ['갈비뼈', 'ribs'], wall: ['곧은 벽', 'straight wall'], hollow: ['빈 공동', 'hollow'], under: ['바닥 밑', 'beneath the floor'], ear: ['대답', 'an answer'], pass: ['지나가는 것', 'something passing'], self: ['겹친 나', 'my double'],
   eye: ['눈', 'the eye'], breath: ['숨', 'the breath'], brine: ['짠물 웅덩이', 'brine pool'], shell: ['나선 화석', 'spiral fossil'] });
 const PLACES = ['ribs', 'wall', 'hollow', 'under', 'eye', 'breath', 'brine', 'shell'];
-const SECP = 0.35;   // how many dives (of 1) look for a hidden place, one only, so that there is a reason to dive again; not every
-                     // trench has room for one, and about one dive in four holds one
+const SECP = 0.5;   // how many dives (of 1) look for a hidden place, one only, so that there is a reason to dive again; not every
+                    // trench has room for one, and about one dive in five holds one
+// which: the more like the rest of the sea floor, the more often (bones, a shell, brine), the stranger the more seldom
+// (a room that keeps sound in or gives it back, then a wall too straight, the eye, the breath); one not yet found
+// twice as often. One that finds no room stands in for another only if as plain or plainer (or the strange ones, that
+// find room more easily, would come more often). And the two strangest, that happen rather than lie there, each in
+// only so many dives: something very large going by, and the one like us
+const SECW = { ribs: 6, shell: 5, brine: 4, hollow: 2, under: 1.5, wall: 1, eye: 1, breath: 1 };
+const ODD = { pass: 0.03, self: 0.015 };
 const BREATH = { R: 16, wait: 6, per: 8, push: 2.4, reach: 16 };
 const NSEC = Object.keys(SK).length;
 let FOUND = new Set(), notes = [];
@@ -2137,22 +2145,26 @@ function wallFace(y, sd) {
   const mx = axis(y) + sd * halfW(y, sd);
   return { mx, deep: [6, 10, 16, 22].every(u => terrain(mx + sd * u, y) < -2) && [-6, 6].every(v => terrain(mx + sd * 6, y + v) < -1.5) };
 }
-// the eye: a lens cut into the wall (two circles' overlap, long up and down), and a round stone in it that keeps to the
-// craft's side; shut, the lens closes to a seam
+// the eye: a lens cut into the wall (two circles' overlap, long up and down, EYE.L m), and a round stone in it, the
+// pupil, that rolls up or down after the craft (EYE.k of how far above or below it is, at EYE.v m/s, never past the
+// lids). Lit by a ping it shuts, its lids coming together at the wall's face (a seam), and a while later opens again:
+// a ping soon after finds it shut, one after that open, the pupil moved
+const EYE = { L: 10, L1: 12, W: 4, cu: 3, pr: 2.8, pu: 2.9, k: 0.35, v: 2.5, close: 0.25, shut: 1.3, open: 0.4 };   // (shut: a ping as soon as
+                     // the craft can make another, finds it shut; the one after that, open again)
 function eyeAt(y, sd, r) {
-  const { mx, deep } = wallFace(y, sd);
+  const { mx, deep } = wallFace(y, sd), E = EYE, L = E.L + r() * (E.L1 - E.L), W = E.W, cu = E.cu;   // half length, half width
   if (!deep || terrain(mx - sd * 3, y) < 2) return null;
-  const L = 5.5 + r() * 1.5, W = 2.6, R0 = (L * L + W * W) / (2 * W), cu = 2.2;   // half length, half width, the two circles' radius
-  const s = { k: 'eye', hx: mx, hy: y, sy: y - L, ey: y + L, pc: 0, x0: Math.min(mx, mx + sd * 9) - 3, x1: Math.max(mx, mx + sd * 9) + 3, y0: y - L - 3, y1: y + L + 3 };
-  const lens = (u, v, w) => { const R = (L * L + w * w) / (2 * w); return Math.max(Math.hypot(u - cu - (R - w), v), Math.hypot(u - cu + (R - w), v)) - R; };
+  for (const f of [-1, -0.5, 0.5, 1]) if (terrain(mx + sd * (cu + W + 2), y + f * L) > -1.5 || terrain(mx - sd * 3, y + f * L * 0.8) < 1) return null;   // rock behind all of it, water in front
+  const ux = cu + W + 3;
+  const s = { k: 'eye', hx: mx, hy: y, sy: y - L, ey: y + L, pc: 0, py: 0, bk: -99, x0: Math.min(mx, mx + sd * ux) - 3, x1: Math.max(mx, mx + sd * ux) + 3, y0: y - L - 3, y1: y + L + 3 };
+  const lens = (u, v, c, w) => { const R = (L * L + w * w) / (2 * w); return Math.max(Math.hypot(u - c - (R - w), v), Math.hypot(u - c + (R - w), v)) - R; };
+  s.shut = () => { const t = S.t - s.bk; return t < 0 ? 0 : t < E.close ? t / E.close : t < E.close + E.shut ? 1 : t < E.close + E.shut + E.open ? 1 - (t - E.close - E.shut) / E.open : 0; };
   s.shape = (x, yy, o) => {
-    const u = sd * (x - mx), v = yy - y;
-    if (s.shut) return Math.max(o, -lens(u, v, 0.32) - 0.05);
-    o = Math.max(o, -lens(u, v, W));
-    const py = Math.max(-1.6, Math.min(1.6, (sub.y - y) * 0.08)), pu = cu + 0.5;   // the stone, turned to the craft
-    return Math.min(o, Math.hypot(u - pu, v - py) - 1.35);
+    const u = sd * (x - mx), v = yy - y, c = s.shut();
+    o = Math.max(o, -lens(u, v, lerp(cu, 0.35, c), lerp(W, 0.3, c)));   // (shutting: the lids come together at the face)
+    return c > 0.5 ? o : Math.min(o, Math.hypot(u - E.pu, v - s.py) - E.pr);   // the pupil, up to the face (under the lids once they meet)
   };
-  s.near = (x, yy) => Math.hypot(x - mx, yy - y) < 24;
+  s.step = dt => { const to = Math.max(-(L - E.pr - 2.5), Math.min(L - E.pr - 2.5, (sub.y - y) * E.k)); s.py += Math.max(-E.v * dt, Math.min(E.v * dt, to - s.py)); };
   return s;
 }
 // the brine: off the trench, through a wide way in, a hall whose lower part holds water heavier than the sea's, that
@@ -2297,13 +2309,14 @@ function cover(s) {
   while (G.ny <= j1) { for (let i = 0; i < G.nx; i++) G.cells.push(undefined); G.ny++; }
   for (let j = Math.max(0, Math.floor(s.y0 / GC) - G.gy0); j <= j1; j++) for (let i = i0; i <= i1; i++) G.cells[j * G.nx + i] ||= { s: [], m: [], c: [], p: [] };
 }
+const secW = k => SECW[k] * (!FOUND.has(k) || (k === 'wall' && !FOUND.has('ear')) ? 2 : 1);
 function setupSecrets(sd2, force) {
   SEC = []; notes = []; S.found = []; S.newF = new Set(); S.inEcho = false; S.seal = false;
-  const r = rng(mix(seed + 91)), pick = force ? force.map(k => k === 'ear' ? 'wall' : k).filter(k => PLACES.includes(k)) : [];
+  const r = rng(mix(seed + 91)), odd = rng(mix(seed + 93)), pick = force ? force.map(k => k === 'ear' ? 'wall' : k).filter(k => PLACES.includes(k)) : [];
   if (!force) {
-    const want = r() < SECP ? 1 : 0, fresh = k => !FOUND.has(k) || (k === 'wall' && !FOUND.has('ear'));
+    const want = r() < SECP ? 1 : 0;
     while (pick.length < want) {
-      const w = PLACES.map(k => pick.includes(k) ? 0 : fresh(k) ? 3 : 1);
+      const w = PLACES.map(k => pick.includes(k) ? 0 : secW(k));
       let q = r() * w.reduce((x, y) => x + y, 0), i = 0;
       while (i < w.length - 1 && q >= w[i]) { q -= w[i]; i++; }
       pick.push(PLACES[i]);
@@ -2337,10 +2350,18 @@ function setupSecrets(sd2, force) {
         if (s.k === 'brine' || s.k === 'shell') cover(s);   // (dug past what the grid held)
         break;
       }
-      k = force ? null : spare.splice(spare.length > 1 ? (r() * (spare.length - 1)) | 0 : 0, 1)[0];
+      if (force) k = null;
+      else {   // (by weight, as the first; the floor only when nothing else is left)
+        const ok = spare.filter(q => SECW[q] >= SECW[pick[0]]), m = ok.length > 1 && ok[ok.length - 1] === 'under' ? ok.length - 1 : ok.length;
+        if (!m) break;
+        let q = r() * ok.slice(0, m).reduce((a, b) => a + secW(b), 0), j = 0;
+        while (j < m - 1 && (q -= secW(ok[j])) >= 0) j++;
+        k = ok[j]; spare.splice(spare.indexOf(k), 1);
+      }
     }
   }
-  SEC.push({ k: 'pass' });
+  if (force || odd() < ODD.pass) SEC.push({ k: 'pass' });
+  SELF = !!force || odd() < ODD.self;
   BRN = SEC.find(s => s.k === 'brine') || null;
 }
 function found(s, note) {
@@ -2417,6 +2438,16 @@ function secLit(s, d, n, rr) {
   s.seen = S.t; s.cov = F.seen.size / F.keys.size;
   if (s.cov >= IDK) s.ft = S.t + 0.9; else sfx.blip();
 }
+// a ping that reaches the eye open shuts it, just after it has gone by
+function eyeLit(s, d, n) {
+  const dd = Math.hypot(s.hx - sub.x, s.hy - sub.y);
+  if (dd > C.range + 6) return;
+  for (let i = 0; i < n; i++) {
+    if (!(d[i] > 0)) continue;
+    const a = i / n * TAU, x = sub.x + Math.cos(a) * d[i], y = sub.y + Math.sin(a) * d[i];
+    if (x > s.x0 && x < s.x1 && y > s.sy && y < s.ey) { s.bk = S.t + dd / C.ps + 0.2; return; }
+  }
+}
 function secStep() {
   S.inEcho = SEC.some(s => s.k === 'hollow' && s.inside(sub.x, sub.y, 0));
   const U = SEC.find(s => s.k === 'under'), was = S.seal;
@@ -2424,7 +2455,7 @@ function secStep() {
   if (S.seal && !was) sealIn(U);
   for (const s of SEC) {
     if (s.k === 'breath') breathStep(s);
-    if (s.k === 'eye' && s.got && !s.shut && S.t > s.ft + 1.2) s.shut = true;   // seen: it shuts
+    if (s.k === 'eye') s.step(S.dt);
     if (s.got) continue;
     if (s.ft && S.t >= s.ft) found(s, true);
     else if (s.k === 'hollow' || s.k === 'under') { if (s.inside(sub.x, sub.y, 2)) found(s, true); }
@@ -3098,6 +3129,7 @@ function pingOut(d, n, rr, free, late) {
   for (const s of SEC) {
     if (s.k === 'ear' && s.st === 1 && !free && s.inside(sub.x, sub.y, 0)) { s.n++; s.lp = S.t; }
     if (s.k === 'ribs' || s.k === 'wall' || s.k === 'eye' || s.k === 'shell') secLit(s, d, n, rr);   // lit enough of it, it is found (see secSurf)
+    if (s.k === 'eye' && !s.shut()) eyeLit(s, d, n);
   }
   if (EV.cur && S.flow > 0.2) {   // what drifts in the running water shows which way it runs
     const cu = EV.cur;
@@ -3327,7 +3359,7 @@ function update(dt) {
 /* ---------- drawing the scope (grey on black; the shader paints the phosphor) ---------- */
 let crt = document.getElementById('crt');
 const wrap = document.getElementById('wrap'), errBox = document.getElementById('err');
-const BUILD = 'b86';
+const BUILD = 'b87';
 // a newer page than this one is up: go to it, between dives only (a phone keeps the old page a while, and an open tab
 // keeps it for good). Asked at load, on coming back to the tab, and back at the title after a dive
 function freshen() {
@@ -4795,7 +4827,7 @@ function start(d) {
   requestAnimationFrame(frame);
 }
 window.claude?.hot?.snapshot?.(() => ({ seed, x: sub.x, y: sub.y, best: S.best, b: beasts.map(b => [b.seg[0].x, b.seg[0].y]) }));
-window.__dive = { S, sub, cam, C, ping: f => { ping(f); if (pj) pingCast(1e9); }, FTL, PT, get clouds() { return clouds; }, sdThing, get CAVS() { return CAV; }, becho_dbg: () => becho, open, update, axis, fallback, get beasts() { return beasts; }, get pings() { return pings; }, get things() { return things; }, get giants() { return giants; }, get fauna() { return fauna; }, newFauna, stepFauna, rayPts, faunaPts, spook, ledge, floorAt, safeAt, get ids() { return ids; }, newGiant, spawnGhost, genThings, placeThing, KIND, take, drop, get SRCW() { return SRCW; }, nearC_dbg: () => nearC.map(c => c.kind + '@' + c.x.toFixed(1) + ',' + c.y.toFixed(1)).join(' '), get log() { return log; }, get B() { return B; }, finish, keys, reset, place, newBeast, ear, hist, earAdd, EARL, earName, get past() { return past; }, forget() { past = []; try { localStorage.removeItem('simhae-past'); } catch (e) {} }, remember, thingName, get EV() { return EV; }, get BTK() { return BTK; }, get BT() { return BT; }, get SITE() { return SITE; }, get VAR() { return VAR; }, get BIO() { return BIO; }, get MIS() { return MIS; }, get TB() { return TB; }, tubeAt, get SIG() { return SIG; }, get TOW() { return TOW; }, get CAV() { return CAV; }, get VO() { return VO; }, get clouds() { return clouds; }, huntStart, get FK() { return FK; }, missionLine, rockfall, wakeTrap, halfW, terrain, get SEC() { return SEC; }, sdWreck, sealed, get FOUND() { return FOUND; }, get notes() { return notes; }, found, secStep, cast, los, PLACES, pads, get ptrs() { return ptrs; }, pauseBtn, pauseKeys, pause, resume, die, giveUp, GATHER, setLang, get LANG() { return LANG; }, langBtn, get ZN() { return ZN; }, erupting, seepMouth, OWNP, BREATH, bang };
+window.__dive = { S, sub, cam, C, ping: f => { ping(f); if (pj) pingCast(1e9); }, FTL, PT, get clouds() { return clouds; }, get FOUND() { return FOUND; }, get SELF() { return SELF; }, sdThing, get CAVS() { return CAV; }, becho_dbg: () => becho, open, update, axis, fallback, get beasts() { return beasts; }, get pings() { return pings; }, get things() { return things; }, get giants() { return giants; }, get fauna() { return fauna; }, newFauna, stepFauna, rayPts, faunaPts, spook, ledge, floorAt, safeAt, get ids() { return ids; }, newGiant, spawnGhost, genThings, placeThing, KIND, take, drop, get SRCW() { return SRCW; }, nearC_dbg: () => nearC.map(c => c.kind + '@' + c.x.toFixed(1) + ',' + c.y.toFixed(1)).join(' '), get log() { return log; }, get B() { return B; }, finish, keys, reset, place, newBeast, ear, hist, earAdd, EARL, earName, get past() { return past; }, forget() { past = []; try { localStorage.removeItem('simhae-past'); } catch (e) {} }, remember, thingName, get EV() { return EV; }, get BTK() { return BTK; }, get BT() { return BT; }, get SITE() { return SITE; }, get VAR() { return VAR; }, get BIO() { return BIO; }, get MIS() { return MIS; }, get TB() { return TB; }, tubeAt, get SIG() { return SIG; }, get TOW() { return TOW; }, get CAV() { return CAV; }, get VO() { return VO; }, get clouds() { return clouds; }, huntStart, get FK() { return FK; }, missionLine, rockfall, wakeTrap, halfW, terrain, get SEC() { return SEC; }, sdWreck, sealed, get FOUND() { return FOUND; }, get notes() { return notes; }, found, secStep, cast, los, PLACES, pads, get ptrs() { return ptrs; }, pauseBtn, pauseKeys, pause, resume, die, giveUp, GATHER, setLang, get LANG() { return LANG; }, langBtn, get ZN() { return ZN; }, erupting, seepMouth, OWNP, BREATH, bang };
 window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
 }
 </script>
